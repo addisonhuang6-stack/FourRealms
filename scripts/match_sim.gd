@@ -47,6 +47,10 @@ var combat_events: Array = []
 var survival := false
 var wave := 0
 var next_wave_tick := Catalog.WAVE_INTERVAL
+var tactical_grids: Dictionary = {}
+var tactical_obstacles: Dictionary = {}
+var navy_route_attempts: Dictionary = {}
+var movement_tracks: Dictionary = {}
 
 func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool = false) -> void:
 	survival = defend_waves
@@ -57,6 +61,7 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 	traitor = traitor_seat
 	doom = Catalog.DOOM
 	terrain = _generate(seed)
+	_prepare_tactical_grids()
 	for seat in range(4):
 		var corner: Vector2i = Catalog.CORNERS[seat]
 		var packed: Array = _road_and_gate(corner)
@@ -108,7 +113,7 @@ func order(seat: int, kind: String, payload: Dictionary) -> String:
 		return "沒有這個座位"
 	return _run_order(seat, kind, payload)
 
-func step() -> void:
+func step(movement_seconds: float = 1.0) -> void:
 	if winner != "":
 		return
 	combat_events.clear()
@@ -120,7 +125,7 @@ func step() -> void:
 	if tick % Catalog.UPKEEP_EVERY == 0:
 		_income()
 		_upkeep()
-	_move()
+	advance_movement(movement_seconds, true)
 	_combat()
 	_cleanup()
 	_spawns()
@@ -588,36 +593,66 @@ func _caravans() -> void:
 			say("%s的銀車入庫%d銀" % [Catalog.SEAT_NAME[owner], gained])
 	caravans = still
 
+# Each prototype represents units that can traverse the same terrain.
+func _tactical_profile(proto: String) -> String:
+	if Catalog.has_tag(proto, "air"): return "hell-bird"
+	if Catalog.has_tag(proto, "navy"): return "ship"
+	if Catalog.has_tag(proto, "siege"): return "sapper"
+	if Catalog.has_tag(proto, "cavalry"): return "rider"
+	return "militia"
+
+func _prepare_tactical_grids() -> void:
+	tactical_grids.clear()
+	tactical_obstacles.clear()
+	for profile in ["hell-bird", "ship", "sapper", "rider", "militia"]:
+		var grid := AStarGrid2D.new()
+		grid.region = Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE)
+		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		grid.update()
+		if profile != "hell-bird":
+			for y in range(Catalog.SIZE):
+				for x in range(Catalog.SIZE):
+					if Catalog.move_factor(_terrain_at(x, y), profile) <= 0.0:
+						grid.set_point_solid(Vector2i(x, y))
+		tactical_grids[profile] = grid
+
+func _update_tactical_obstacles() -> void:
+	var occupied := {}
+	for building in structures:
+		if float(building["hp"]) <= 0.0: continue
+		var area := occupied_area(building)
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				var cell := Vector2i(x, y)
+				if Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(cell):
+					occupied[cell] = true
+	if occupied == tactical_obstacles: return
+	for profile: String in tactical_grids:
+		if profile == "hell-bird": continue
+		var grid: AStarGrid2D = tactical_grids[profile]
+		for cell: Vector2i in tactical_obstacles:
+			if not occupied.has(cell):
+				grid.set_point_solid(cell, Catalog.move_factor(_terrain_at(cell.x, cell.y), profile) <= 0.0)
+		for cell: Vector2i in occupied:
+			if not tactical_obstacles.has(cell):
+				grid.set_point_solid(cell)
+	tactical_obstacles = occupied
+
 func _order_tactical(seat: int, payload: Dictionary) -> String:
 	var destination: Vector2i = payload["cell"]
 	if not Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(destination):
 		return "請選擇地圖內的位置"
-	var ids: Array = payload["ids"]
+	var selected := {}
+	for id in payload["ids"]:
+		selected[int(id)] = true
 	var target_id := int(payload.get("target", -1))
-	var grids := {}
+	_update_tactical_obstacles()
 	var reserved := {}
 	var issued := 0
 	for actor in actors:
-		if int(actor["owner"]) != seat or int(actor["id"]) not in ids or float(actor["hp"]) <= 0 or int(actor["aboard"]) != 0:
+		if int(actor["owner"]) != seat or not selected.has(int(actor["id"])) or float(actor["hp"]) <= 0 or int(actor["aboard"]) != 0:
 			continue
-		var proto := str(actor["proto"])
-		if not grids.has(proto):
-			var grid := AStarGrid2D.new()
-			grid.region = Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE)
-			grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-			grid.update()
-			for y in range(Catalog.SIZE):
-				for x in range(Catalog.SIZE):
-					if Catalog.move_factor(_terrain_at(x, y), proto) <= 0:
-						grid.set_point_solid(Vector2i(x, y))
-			for building in structures:
-				if float(building["hp"]) > 0 and not Catalog.has_tag(proto, "air"):
-					var area := occupied_area(building)
-					for y in range(area.position.y, area.end.y):
-						for x in range(area.position.x, area.end.x):
-							grid.set_point_solid(Vector2i(x, y))
-			grids[proto] = grid
-		var grid: AStarGrid2D = grids[proto]
+		var grid: AStarGrid2D = tactical_grids[_tactical_profile(actor["proto"])]
 		var start := Vector2i(floori(float(actor["x"])), floori(float(actor["y"])))
 		if not grid.is_in_boundsv(start):
 			continue
@@ -649,24 +684,30 @@ func _order_tactical(seat: int, payload: Dictionary) -> String:
 		issued += 1
 	return "" if issued > 0 else "所選部隊無法抵達這個位置"
 
-var movement_tracks: Dictionary = {}
-
 func _move() -> void:
+	advance_movement(1.0, true)
+
+func advance_movement(seconds: float, end_of_tick: bool = false) -> void:
 	movement_tracks.clear()
+	if not winner.is_empty(): return
 	_index_combat_positions()
 	for actor in actors:
 		var previous := _actor_sector(actor)
-		_move_actor(actor)
+		_move_actor(actor, seconds)
+		if end_of_tick and actor.erase("dash_used"):
+			actor["dash"] = maxi(0, int(actor["dash"]) - 1)
 		var current := _actor_sector(actor)
 		if previous != current:
 			var id := int(actor["id"])
-			actor_sectors[previous].erase(id)
-			if not actor_sectors.has(current): actor_sectors[current] = {}
-			actor_sectors[current][id] = actor
+			var sectors: Dictionary = actor_sectors[int(int(actor["owner"]) < 0)]
+			sectors[previous].erase(id)
+			if not sectors.has(current): sectors[current] = {}
+			sectors[current][id] = actor
 	_clear_combat_index()
-	_carriers()
+	if end_of_tick:
+		_carriers()
 
-func _move_actor(actor: Dictionary) -> void:
+func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0:
 		return
 	var proto := str(actor["proto"])
@@ -674,32 +715,34 @@ func _move_actor(actor: Dictionary) -> void:
 		if not _acquire(actor).is_empty():
 			return
 		var route: Array = actor["tactical_path"]
-		_follow_route(actor, route, "tactical_index")
+		_follow_route(actor, route, "tactical_index", seconds)
 		if int(actor["tactical_index"]) >= route.size():
 			actor.erase("tactical_path")
 		return
 	if Catalog.has_tag(proto, "navy"):
-		_move_navy(actor)
-		return
-	if not _acquire(actor).is_empty():
+		_move_navy(actor, seconds)
 		return
 	if int(actor["owner"]) >= 0 and str(actor["stance"]) != "siege":
 		return
-	_follow_route(actor, _path_for(actor), "waypoint", survival and int(actor["owner"]) < 0)
+	if not _acquire(actor).is_empty():
+		return
+	_follow_route(actor, _path_for(actor), "waypoint", seconds, survival and int(actor["owner"]) < 0)
 
-func _move_navy(actor: Dictionary) -> void:
+func _move_navy(actor: Dictionary, seconds: float) -> void:
 	if int(actor["owner"]) >= 0 and str(actor["stance"]) != "siege":
 		return
 	var id := int(actor["id"])
 	var path: Array = water_paths.get(id, [])
-	if path.is_empty() or int(actor["waypoint"]) >= path.size() or tick % 10 == 1:
+	var needs_route := path.is_empty() or int(actor["waypoint"]) >= path.size() or tick % 10 == 1
+	if needs_route and int(navy_route_attempts.get(id, -1)) != tick:
+		navy_route_attempts[id] = tick
 		path = _navy_path(actor)
 		water_paths[id] = path
 		actor["waypoint"] = 0
-	if not _follow_route(actor, path, "waypoint"):
+	if not _follow_route(actor, path, "waypoint", seconds):
 		water_paths.erase(id)
 
-func _follow_route(actor: Dictionary, route: Array, cursor: String, use_bridged_passes: bool = false) -> bool:
+func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: float, use_bridged_passes: bool = false) -> bool:
 	var index := int(actor[cursor])
 	var proto: String = actor["proto"]
 	var speed := float(Catalog.UNITS[proto]["speed"])
@@ -708,7 +751,7 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, use_bridged_
 	var track := PackedVector3Array()
 	var blocked := false
 	var dashing := int(actor["dash"]) > 0
-	while index < route.size() and elapsed < 1.0:
+	while index < route.size() and elapsed < seconds:
 		var cell: Vector2i = route[index]
 		var factor := Catalog.move_factor(_terrain_at(cell.x, cell.y), proto)
 		if factor <= 0.0 and use_bridged_passes:
@@ -720,20 +763,20 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, use_bridged_
 		var velocity := speed * factor * (1.8 if dashing else 1.0)
 		if velocity <= 0.0: break
 		var required := position.distance_to(goal) / velocity
-		if required <= 1.0 - elapsed:
+		if required <= seconds - elapsed:
 			position = goal
 			elapsed += required
 			index += 1
 		else:
-			position = position.move_toward(goal, velocity * (1.0 - elapsed))
-			elapsed = 1.0
+			position = position.move_toward(goal, velocity * (seconds - elapsed))
+			elapsed = seconds
 		if required > 0.0:
-			track.append(Vector3(position.x, position.y, elapsed))
+			track.append(Vector3(position.x, position.y, elapsed / seconds))
 	if not track.is_empty():
 		movement_tracks[int(actor["id"])] = track
 		actor["x"] = position.x
 		actor["y"] = position.y
-		if dashing: actor["dash"] = int(actor["dash"]) - 1
+		if dashing: actor["dash_used"] = true
 	actor[cursor] = route.size() if blocked and cursor == "tactical_index" else index
 	return not blocked
 
@@ -960,6 +1003,9 @@ func _victory() -> void:
 		elif wave == Catalog.WAVE_COUNT and remaining_invaders() == 0:
 			winner = "defenders"
 			win_reason = "守住主堡，已清除全部 25 波攻勢"
+		elif tick >= Catalog.SURVIVAL_LIMIT:
+			winner = "hell"
+			win_reason = "20 分鐘時限已到，未清除全部 25 波攻勢"
 		return
 	var down := 0
 	for flag in fallen:
@@ -1143,7 +1189,7 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	var best_order := -1
 	var x := float(actor["x"])
 	var y := float(actor["y"])
-	for structure in _nearby(x, y, reach, structure_sectors, structures):
+	for structure in _nearby(x, y, reach, structure_sectors[int(int(actor["owner"]) >= 0)], structures):
 		if float(structure["hp"]) <= 0.0:
 			continue
 		if int(structure["owner"]) == int(actor["owner"]):
@@ -1169,9 +1215,10 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	return best
 
 const ACTOR_SECTOR_SIZE := 4.0
-var actor_sectors: Dictionary = {}
+var combat_index_active := false
+var actor_sectors: Array[Dictionary] = [{}, {}]
 var actor_search_order: Dictionary = {}
-var structure_sectors: Dictionary = {}
+var structure_sectors: Array[Dictionary] = [{}, {}]
 var structure_search_order: Dictionary = {}
 var blocked_cells: Dictionary = {}
 
@@ -1179,20 +1226,23 @@ func _actor_sector(actor: Dictionary) -> Vector2i:
 	return Vector2i(floori(float(actor["x"]) / ACTOR_SECTOR_SIZE), floori(float(actor["y"]) / ACTOR_SECTOR_SIZE))
 
 func _index_combat_positions() -> void:
+	combat_index_active = true
 	for index in range(actors.size()):
 		var actor: Dictionary = actors[index]
 		var id := int(actor["id"])
 		var sector := _actor_sector(actor)
-		if not actor_sectors.has(sector): actor_sectors[sector] = {}
-		actor_sectors[sector][id] = actor
+		var sectors: Dictionary = actor_sectors[int(int(actor["owner"]) < 0)]
+		if not sectors.has(sector): sectors[sector] = {}
+		sectors[sector][id] = actor
 		actor_search_order[id] = index
 	for index in range(structures.size()):
 		var structure: Dictionary = structures[index]
 		if float(structure["hp"]) <= 0.0: continue
 		var id := int(structure["id"])
 		var sector := _actor_sector(structure)
-		if not structure_sectors.has(sector): structure_sectors[sector] = {}
-		structure_sectors[sector][id] = structure
+		var sectors: Dictionary = structure_sectors[int(int(structure["owner"]) < 0)]
+		if not sectors.has(sector): sectors[sector] = {}
+		sectors[sector][id] = structure
 		structure_search_order[id] = index
 		var plot := occupied_area(structure)
 		for y in range(plot.position.y, plot.end.y):
@@ -1201,14 +1251,16 @@ func _index_combat_positions() -> void:
 				if not blocked_cells.has(cell): blocked_cells[cell] = structure
 
 func _clear_combat_index() -> void:
-	actor_sectors.clear()
+	combat_index_active = false
+	for sectors in actor_sectors: sectors.clear()
 	actor_search_order.clear()
-	structure_sectors.clear()
+	for sectors in structure_sectors: sectors.clear()
 	structure_search_order.clear()
 	blocked_cells.clear()
 
 func _nearby(x: float, y: float, reach: float, sectors: Dictionary, fallback: Array) -> Array:
-	if sectors.is_empty(): return fallback
+	if not combat_index_active: return fallback
+	if sectors.is_empty(): return []
 	var candidates: Array = []
 	for row in range(floori((y - reach) / ACTOR_SECTOR_SIZE), floori((y + reach) / ACTOR_SECTOR_SIZE) + 1):
 		for column in range(floori((x - reach) / ACTOR_SECTOR_SIZE), floori((x + reach) / ACTOR_SECTOR_SIZE) + 1):
@@ -1221,7 +1273,7 @@ func _nearest_actor(x: float, y: float, reach: float, enemy_of: int) -> Dictiona
 	var best: Dictionary = {}
 	var best_d := reach * reach
 	var best_order := -1
-	for other in _nearby(x, y, reach, actor_sectors, actors):
+	for other in _nearby(x, y, reach, actor_sectors[int(enemy_of >= 0)], actors):
 		if float(other["hp"]) <= 0.0 or int(other["aboard"]) != 0:
 			continue
 		if (enemy_of < 0) == (int(other["owner"]) < 0):
@@ -1695,7 +1747,7 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":2, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	var result := {"version":3, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
 	for key in ["tick","winner","win_reason","gold","silver","ore","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","next_wave_tick"]:
 		result[key] = get(key)
 	return result.duplicate(true)
@@ -1704,6 +1756,9 @@ func restore(data: Dictionary) -> void:
 	setup(int(data["seed"]), data["kingdoms"], int(data["traitor"]), bool(data.get("survival", false)))
 	for key in data:
 		if key not in ["version","seed","kingdoms","traitor","survival"]: set(key,data[key])
+	if survival and int(data.get("version", 1)) < 3 and wave < Catalog.WAVE_COUNT:
+		next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.WAVE_INTERVAL))
+	if survival: _victory()
 	gates.clear()
 	for lane in range(4):
 		for structure in structures:

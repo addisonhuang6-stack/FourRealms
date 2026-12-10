@@ -88,6 +88,15 @@ func _initialize() -> void:
 	target["x"] = 24.5
 	g._move()
 	expect(a["y"] > 20.5, "Soldier resumes the original route when the enemy leaves reach")
+	g=fresh()
+	var destination := Vector2i(11, 11)
+	var selection := {"ids": [g.actors[0]["id"]], "cell": destination}
+	a = g.actors[0]
+	expect(g.order(0, "tactical", selection) == "" and a["tactical_path"].back() == destination, "Open destination can be reached")
+	var obstruction: Dictionary = g._add_structure(0, "wall", destination.x, destination.y, 100.0, "europe", -1)
+	expect(g.order(0, "tactical", selection) == "" and a["tactical_path"].back() != destination, "A newly built wall updates cached routes")
+	obstruction["hp"] = 0.0
+	expect(g.order(0, "tactical", selection) == "" and a["tactical_path"].back() == destination, "Destroying a wall opens its cell for routing again")
 	var bird={"kind":"actor","proto":"hell-bird"}
 	expect(is_equal_approx(g._damage({"proto":"archer"},bird),2.8),"Ordinary archer air multiplier ×0.35")
 	g=fresh();g.gold[2]=500;g.order(2,"traitor",{"action":"skim","target":0})

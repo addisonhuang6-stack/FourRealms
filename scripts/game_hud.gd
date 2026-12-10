@@ -385,8 +385,10 @@ func refresh() -> void:
 	economy_label.modulate=RED if income<upkeep else Color.WHITE
 	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="末日鐘  %02d:%02d"%[left/60,left%60]
 	if g.survival:
-		time_label.text = "第 %02d / %02d 波" % [g.wave, host.Catalog.WAVE_COUNT] if g.wave > 0 else "備戰 / 25 波"
-	time_label.modulate = RED if not g.survival and left < 180 else Color.WHITE
+		left = maxi(0, host.Catalog.SURVIVAL_LIMIT - int(g.tick))
+		var wave_text := "第 %02d / %02d 波" % [g.wave, host.Catalog.WAVE_COUNT] if g.wave > 0 else "備戰 / 25 波"
+		time_label.text = "%s · %02d:%02d" % [wave_text, left / 60, left % 60]
+	time_label.modulate = RED if left < (60 if g.survival else 180) else Color.WHITE
 	pause_button.text="繼續  Space" if host.paused else "暫停  Space"
 	for i in range(speed_buttons.size()):speed_buttons[i].modulate=TEAL if int(host.speed)==[1,2,4][i] else Color.WHITE
 	faction_label.text="%s · %s%s"%[host.Catalog.SEAT_NAME[seat],host.Catalog.KINGDOM_NAME[g.kingdoms[seat]],"（你）" if seat==0 else "（觀察）"]
@@ -514,7 +516,7 @@ func clear_overlay() -> void:
 
 func show_start() -> void:
 	clear_overlay();overlay_box.add_child(label("四境：地獄門",30,GOLD))
-	overlay_box.add_child(wrapped_label("守住主堡，撐過 25 波攻勢。",19))
+	overlay_box.add_child(wrapped_label("守住主堡，20 分鐘內清除 25 波敵軍。",19))
 	overlay_box.add_child(wrapped_label("先建收入，再招募守軍。敵軍會依波次變強。最後一波由潮主領軍，清除場上敵軍即可勝利。",16,MUTED))
 	var kingdom = OptionButton.new()
 	for id in ["frank","byzantine","arab","persian","sengoku","ming"]:kingdom.add_item(host.Catalog.KINGDOM_NAME[id])
@@ -542,7 +544,7 @@ func show_menu() -> void:
 	overlay_box.add_child(button("儲存對局  F5",func():host.save_game()))
 	var load_button = button("讀取存檔  F9",func():host.load_game());load_button.disabled=not FileAccess.file_exists("user://quick_save.dat");overlay_box.add_child(load_button)
 	overlay_box.add_child(button("重新選擇王國與地圖",show_start))
-	var goal := "守住主堡並清除全部 25 波敵軍。" if host.game.survival else "以白銀攻城兵破門，維持三國駐留內郭，降盾後摧毀地獄主堡。"
+	var goal := "守住主堡，20 分鐘內清除全部 25 波敵軍。" if host.game.survival else "以白銀攻城兵破門，維持三國駐留內郭，降盾後摧毀地獄主堡。"
 	overlay_box.add_child(wrapped_label(goal, 16, MUTED))
 	overlay_box.add_child(wrapped_label("防守會留在目前位置；出征會沿本國主幹道向中心推進。點選己方士兵可單獨下令。",14,MUTED))
 

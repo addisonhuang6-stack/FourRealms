@@ -39,14 +39,29 @@ func _initialize() -> void:
 		game.step()
 		expect(game.wave == number and game.winner.is_empty(), "Wave %d starts before any victory." % number)
 	expect(game._count_actors(-1, "hell-tidelord") == 1, "The final wave includes the Tidelord.")
+	expect(game.tick == 15 * 60, "Wave 25 starts at 15 minutes, leaving five minutes to finish.")
+	var timed_out := Sim.new()
+	timed_out.restore(game.snapshot())
+	timed_out.tick = Rules.SURVIVAL_LIMIT - 2
+	timed_out.step()
+	expect(timed_out.winner.is_empty(), "The match remains playable until the deadline.")
+	timed_out.step()
+	expect(timed_out.tick == 20 * 60 and timed_out.winner == "hell", "The match ends at 20 minutes when enemies remain.")
+	var legacy_data := restored.snapshot()
+	legacy_data["version"] = 2
+	legacy_data["next_wave_tick"] = 90
+	var migrated := Sim.new()
+	migrated.restore(legacy_data)
+	expect(migrated.next_wave_tick == 2 * Rules.WAVE_INTERVAL, "Legacy saves use the new wave schedule.")
 	game.tick += Rules.WAVE_INTERVAL
 	game._spawns()
 	expect(game.wave == Rules.WAVE_COUNT, "No wave is scheduled after the finale.")
 	for actor in game.actors:
 		if int(actor["owner"]) < 0:
 			actor["hp"] = 0.0
+	game.tick = Rules.SURVIVAL_LIMIT - 1
 	game.step()
-	expect(game.winner == "defenders", "Clearing wave 25 with the keep intact wins.")
+	expect(game.winner == "defenders", "Clearing wave 25 with the keep intact wins, including on the deadline tick.")
 	restored.fallen[0] = true
 	restored._victory()
 	expect(restored.winner == "hell", "Losing the player's keep ends the defense.")

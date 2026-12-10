@@ -43,20 +43,26 @@ func run() -> void:
 	var destination: Vector2 = main.world_to_screen(main._world_pos(11.5, 11.5))
 	main._order_at(destination)
 	expect(actor.has("tactical_path"), "Right click assigns a navigable route")
-	main.game._move()
-	expect(original.distance_to(Vector2(float(actor["x"]), float(actor["y"]))) > 0.01, "Tactical movement advances toward destination")
-	main._sync(true)
 	main.paused = false
-	main.tick_accum = 0.0
+	main.motion_accum = 0.0
+	var order_tick: int = main.game.tick
+	main._process(.1)
+	expect(main.game.tick == order_tick and original.distance_to(Vector2(float(actor["x"]), float(actor["y"]))) > .01, "Movement starts within a tenth of a second, before the next battle tick")
 	var start_position: Vector2 = holder.ground_origin
 	var end_position: Vector2 = holder.ground_target
 	for fraction in [.25, .5, .75]:
-		main._process(.25)
+		main._process(.025)
 		expect(holder.position.is_equal_approx(start_position.lerp(end_position, fraction)), "Unit covers equal distance per frame interval")
 		expect(holder.clip == "walk", "Walking continues throughout a movement segment")
 	main._sync()
 	expect(holder.ground_origin == start_position, "HUD commands preserve the current motion segment")
+	var previous_end: Vector2 = holder.ground_target
+	main._process(.05)
+	expect(holder.ground_origin == previous_end and holder.position.distance_to(previous_end) > .01 and holder.clip == "walk", "Movement continues smoothly across simulation updates")
 	main.paused = true
+	var paused_position: Vector2 = holder.position
+	main._process(.2)
+	expect(holder.position == paused_position, "Pausing halts soldier movement")
 	main.command_selected("defend")
 	expect(not actor.has("tactical_path"), "Stopping clears tactical movement")
 	actor["x"] = 15.4

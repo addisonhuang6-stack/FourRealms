@@ -14,6 +14,7 @@ var motion_track := PackedVector3Array()
 var walking := false
 var direction := 3
 var clip := ""
+var displayed_frame := Vector2i(-1, -1)
 var elapsed := 0.0
 var last_attack := -1
 var hit_time := 0.0
@@ -76,8 +77,9 @@ func advance(delta: float) -> void:
 	if dying:
 		apply_death(elapsed)
 		return
-	hit_time = maxf(0.0, hit_time - delta)
-	sprite.modulate = Color(1.3, .78, .69) if hit_time > 0 else Color.WHITE
+	if hit_time > 0.0 or sprite.modulate != Color.WHITE:
+		hit_time = maxf(0.0, hit_time - delta)
+		sprite.modulate = Color(1.3, .78, .69) if hit_time > 0.0 else Color.WHITE
 	if actor and (clip != "attack" or elapsed >= float(CLIP_TIME["attack"])):
 		play("walk" if walking else "idle")
 	_update_frame()
@@ -92,8 +94,11 @@ func _update_frame() -> void:
 	var frames := int(section[1])
 	var step := int(elapsed / float(CLIP_TIME[clip]) * frames)
 	var frame := mini(step, frames - 1) if clip in ["attack", "death"] else step % frames
+	var sheet_cell := Vector2i(int(section[0]) + frame, direction)
+	if sheet_cell == displayed_frame: return
+	displayed_frame = sheet_cell
 	var side := float(art["size"])
-	sprite.region_rect = Rect2((int(section[0]) + frame) * side, direction * side, side, side)
+	sprite.region_rect = Rect2(Vector2(sheet_cell) * side, Vector2.ONE * side)
 
 func pick_rect() -> Rect2:
 	var bounds: Array = art["bounds"][direction if actor or proto == "wall" else 0]

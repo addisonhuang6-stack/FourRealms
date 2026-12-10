@@ -10,7 +10,8 @@ const CORNERS: Array[Vector2i] = [
 ]
 const GRACE := 90
 const WAVE_COUNT := 25
-const WAVE_INTERVAL := 45
+const WAVE_INTERVAL := 36
+const SURVIVAL_LIMIT := 20 * 60
 const TIDE_EVERY := 150
 const DOOM := 25 * 60
 const COUNCILS: Array[int] = [600, 1200]

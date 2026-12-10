@@ -5,6 +5,8 @@ const MatchSim = preload("res://scripts/match_sim.gd")
 const Battlefield = preload("res://scripts/battlefield_2d.gd")
 const BattleSprite = preload("res://scripts/battle_sprite.gd")
 const DEFAULT_ZOOM := 1.22
+const MOVEMENT_STEPS_PER_SECOND := 10
+const MOVEMENT_INTERVAL := 1.0 / MOVEMENT_STEPS_PER_SECOND
 const NAVY_FILE := {
 	"ship": "navy/ship",
 	"transport": "navy/transport",
@@ -29,7 +31,8 @@ var view_seat := 0
 var armed_build := ""
 var speed := 1.0
 var paused := false
-var tick_accum := 0.0
+var motion_accum := 0.0
+var movement_phase := 0
 var camera: Camera2D
 var world: Node2D
 var entities: Node2D
@@ -78,20 +81,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if hud == null or hud.overlay.visible: return
 	_pan(delta)
-	if not paused and str(game.winner).is_empty():
-		tick_accum += delta * speed
-		var steps := 0
-		while tick_accum >= 1.0 and steps < 8:
-			game.step()
-			tick_accum -= 1.0
-			_sync(true)
-			for hit in game.combat_events:
-				show_strike(hit)
-			steps += 1
 	if not paused:
-		if not str(game.winner).is_empty():
-			tick_accum = minf(1.0, tick_accum + delta * speed)
-		var motion_progress := clampf(tick_accum, 0.0, 1.0)
+		_advance_match(delta * speed)
+		var motion_progress := clampf(motion_accum / MOVEMENT_INTERVAL, 0.0, 1.0)
 		var onscreen := get_viewport_rect().grow(140.0)
 		var transform_to_screen := get_canvas_transform()
 		for id in bodies:
@@ -106,6 +98,22 @@ func _process(delta: float) -> void:
 	if preview_accum >= .08:
 		preview_accum = 0.0
 		_update_preview()
+
+func _advance_match(seconds: float) -> void:
+	motion_accum += seconds
+	var steps := 0
+	while motion_accum + 0.000001 >= MOVEMENT_INTERVAL and steps < 4 and str(game.winner).is_empty():
+		motion_accum = maxf(0.0, motion_accum - MOVEMENT_INTERVAL)
+		movement_phase = (movement_phase + 1) % MOVEMENT_STEPS_PER_SECOND
+		if movement_phase == 0:
+			game.step(MOVEMENT_INTERVAL)
+			_sync(true)
+			for hit in game.combat_events:
+				show_strike(hit)
+		else:
+			game.advance_movement(MOVEMENT_INTERVAL)
+			_sync_motion()
+		steps += 1
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and wall_start.x >= 0:
@@ -259,12 +267,8 @@ func _sync(simulation_step: bool = false) -> void:
 			alive[id] = true
 			holder.visible = not actor or int(item["aboard"]) == 0
 			var movement := target - holder.ground_target
-			if simulation_step:
-				holder.ground_origin = holder.ground_target
-				holder.motion_track = PackedVector3Array()
-				for point: Vector3 in game.movement_tracks.get(id, PackedVector3Array()):
-					var screen_point := Battlefield.project(Vector2(point.x, point.y))
-					holder.motion_track.append(Vector3(screen_point.x, screen_point.y, point.z))
+			if simulation_step and actor:
+				_set_motion_track(holder, target, id)
 			elif movement != Vector2.ZERO:
 				holder.ground_origin = target
 				holder.position = target
@@ -297,6 +301,23 @@ func _sync(simulation_step: bool = false) -> void:
 		var tween := holder.create_tween()
 		tween.tween_method(holder.apply_death, 0.0, .8, .8 / speed)
 		tween.tween_callback(holder.queue_free)
+
+func _sync_motion() -> void:
+	for item: Dictionary in game.actors:
+		var id := int(item["id"])
+		var holder: BattleSprite = bodies.get(id)
+		if holder == null or (holder.motion_track.is_empty() and not game.movement_tracks.has(id)):
+			continue
+		_set_motion_track(holder, _world_pos(float(item["x"]), float(item["y"])), id)
+
+func _set_motion_track(holder: BattleSprite, target: Vector2, id: int) -> void:
+	holder.ground_origin = holder.ground_target
+	holder.ground_target = target
+	holder.motion_track = PackedVector3Array()
+	if not game.movement_tracks.has(id): return
+	for point: Vector3 in game.movement_tracks[id]:
+		var projected := Battlefield.project(Vector2(point.x, point.y))
+		holder.motion_track.append(Vector3(projected.x, projected.y, point.z))
 
 func _entity_at(screen: Vector2) -> int:
 	var point := screen_to_world(screen)
@@ -607,7 +628,7 @@ func _update_preview() -> void:
 func save_game() -> void:
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.WRITE)
 	if file==null:hud.notify("存檔失敗：無法寫入。",true);return
-	file.store_var({"game":game.snapshot(),"camera_2d":camera.position,"zoom_2d":camera.zoom.x,"speed":speed})
+	file.store_var({"game":game.snapshot(),"camera_2d":camera.position,"zoom_2d":camera.zoom.x,"speed":speed,"movement_phase":movement_phase})
 	hud.notify("對局已儲存。")
 
 func load_game() -> void:
@@ -621,7 +642,8 @@ func load_game() -> void:
 	camera.position = data.get("camera_2d", Battlefield.project(Vector2(old_camera.x, old_camera.z) / 4.0))
 	camera.zoom = Vector2.ONE * clampf(float(data.get("zoom_2d", 21.0 / float(data.get("zoom", 21.0)))), .24, 2.1)
 	camera.force_update_scroll()
-	speed=data.get("speed",1);paused=true;tick_accum=0;result_shown=false;view_seat=0;selected_id=-1
+	speed=data.get("speed",1);paused=true;motion_accum=0;result_shown=false;view_seat=0;selected_id=-1
+	movement_phase = clampi(int(data.get("movement_phase", 0)), 0, MOVEMENT_STEPS_PER_SECOND - 1)
 	hud.overlay.visible=false;hud.map.setup(self);hud.show_tab("civil");_sync();hud.notify("已讀取；目前暫停，按 Space 繼續。")
 
 func clear_match_visuals() -> void:
@@ -637,5 +659,5 @@ func new_match(seed: int,kingdom: String,random_role: bool) -> void:
 	for i in range(3):
 		var index =rng.randi_range(0,pool.size()-1);list.append(pool.pop_at(index))
 	game=MatchSim.new();game.setup(seed,list,rng.randi_range(0 if random_role else 1,3),true)
-	view_seat=0;selected_id=-1;tick_accum=0;result_shown=false
+	view_seat=0;selected_id=-1;motion_accum=0;movement_phase=0;result_shown=false
 	_build_world();_focus_keep(0);hud.map.setup(self);hud.show_tab("civil");_sync()
