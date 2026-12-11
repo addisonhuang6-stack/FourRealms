@@ -634,6 +634,9 @@ func save_game() -> void:
 func load_game() -> void:
 	if not FileAccess.file_exists("user://quick_save.dat"):hud.notify("There is no save yet.",true);return
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.READ)
+	if file == null:
+		hud.notify("Could not open the save file.", true)
+		return
 	var data=file.get_var(false)
 	if not data is Dictionary or not data.has("game"):hud.notify("That save is not in the right format.",true);return
 	clear_match_visuals();game=MatchSim.new();game.restore(data["game"])
