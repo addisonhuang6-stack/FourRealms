@@ -10,7 +10,7 @@ func setup(owner_node: Node2D) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	custom_minimum_size = Vector2(212,212)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	tooltip_text = "點擊小地圖移動鏡頭；亮紫紅為地獄軍，亮點為王國。"
+	tooltip_text = "Click the minimap to move the camera; bright magenta is Hell's army, bright dots are kingdoms."
 	var image = Image.create(97,97,false,Image.FORMAT_RGB8)
 	for y in range(97):
 		for x in range(97): image.set_pixel(x,y,COLORS.get(str(host.game.terrain[y][x]),Color.GRAY))

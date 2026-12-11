@@ -382,11 +382,11 @@ func _unit_ids(navy: bool) -> Array[String]:
 func _cost(gold: int, silver: int) -> String:
 	var parts: PackedStringArray = []
 	if gold > 0:
-		parts.append("%d金" % gold)
+		parts.append("%d gold" % gold)
 	if silver > 0:
-		parts.append("%d銀" % silver)
+		parts.append("%d silver" % silver)
 	if parts.is_empty():
-		return "免費"
+		return "free"
 	return " ".join(parts)
 
 func _selftest() -> void:
@@ -413,7 +413,7 @@ func _build_player_ui() -> void:
 func toggle_pause() -> void:
 	if hud.overlay.visible: return
 	paused=not paused
-	hud.notify("已暫停；仍可安排建造與徵兵。" if paused else "對局繼續。")
+	hud.notify("Paused; you may still queue building and recruiting." if paused else "Match resumed.")
 
 func entity(id: int) -> Dictionary:
 	for item in game.actors:
@@ -483,33 +483,33 @@ func _order_at(screen: Vector2) -> void:
 		cell = Vector2i(floori(float(target["x"])), floori(float(target["y"])))
 	else:
 		target_id = -1
-	issue("tactical", {"ids": selected_units, "cell":cell, "target": target_id}, "已下令接戰" if target_id >= 0 else "部隊前往指定地點")
+	issue("tactical", {"ids": selected_units, "cell":cell, "target": target_id}, "Ordered to engage" if target_id >= 0 else "Units moving to the marked position")
 
 func issue(kind: String, payload: Dictionary, success: String) -> void:
 	if view_seat!=0:
-		hud.notify("正在觀察別國。按 F 回到你的王國。",true);return
+		hud.notify("Observing another kingdom. Press F to return to yours.",true);return
 	var reason =str(game.order(0,kind,payload))
 	hud.notify(success if reason=="" else reason,reason!="")
 	_sync();hud.refresh()
 
 func command_stance(stance: String) -> void:
-	issue("stance",{"stance":stance},"全軍留在目前位置防守。" if stance=="defend" else "全軍沿本國主幹道出征；新兵也會跟進。")
+	issue("stance",{"stance":stance},"All forces hold their current position." if stance=="defend" else "All forces march up your main road; new recruits follow.")
 
 func command_selected(stance: String) -> void:
 	var item =entity(selected_id)
 	if item.is_empty() or item["kind"]!="actor" or int(item["owner"])!=0:
-		hud.notify("請先點選一個己方單位。",true);return
-	issue("stance",{"stance":stance,"ids":selected_units if not selected_units.is_empty() else [selected_id]},"已對選取單位下令。")
+		hud.notify("Select one of your own units first.",true);return
+	issue("stance",{"stance":stance,"ids":selected_units if not selected_units.is_empty() else [selected_id]},"Order given to the selected units.")
 
 func arm_build(proto: String) -> void:
 	if view_seat!=0:return
 	if proto != armed_build: cancel_build()
 	armed_build=proto;preview_key.clear()
-	hud.notify("左鍵點一下蓋一段，沿地格拖曳蓋整排；右鍵取消。" if proto == "wall" else "選綠色格放置%s；右鍵取消。"%Catalog.BUILDINGS[proto]["name"])
+	hud.notify("Left-click to place one section, drag along the grid for a whole row; right-click to cancel." if proto == "wall" else "Choose a green cell to place %s; right-click to cancel."%Catalog.BUILDINGS[proto]["name"])
 	_update_preview();hud.refresh_cards()
 
 func train_unit(proto: String) -> void:
-	issue("train",{"proto":proto},"%s已徵召，人口與軍餉已更新。"%Catalog.UNITS[proto]["name"])
+	issue("train",{"proto":proto},"%s recruited; population and upkeep updated."%Catalog.UNITS[proto]["name"])
 
 func place_build(screen: Vector2) -> void:
 	var cell =ground_cell(screen)
@@ -517,7 +517,7 @@ func place_build(screen: Vector2) -> void:
 	if proto=="":return
 	var reason =str(game.build_reason(0,proto,cell.x,cell.y))
 	if reason!="":hud.notify(reason,true);return
-	issue("build",{"proto":proto,"x":cell.x,"y":cell.y},"已建造%s；可繼續放置，右鍵取消。"%Catalog.BUILDINGS[proto]["name"])
+	issue("build",{"proto":proto,"x":cell.x,"y":cell.y},"Built %s; keep placing, right-click to cancel."%Catalog.BUILDINGS[proto]["name"])
 	preview_key.clear();_update_preview()
 
 func _commit_wall(start: Vector2i, target: Vector2i) -> void:
@@ -536,7 +536,7 @@ func _commit_wall(start: Vector2i, target: Vector2i) -> void:
 			reason = error
 			break
 		count += 1
-	var message := "已建造 %d 段城牆" % count if count > 0 else "此處已有城防"
+	var message := "Built %d wall sections" % count if count > 0 else "Defences already stand here"
 	if not reason.is_empty(): message = "%s · %s" % [message, reason] if count > 0 else reason
 	hud.notify(message, count == 0 and not reason.is_empty())
 	_sync()
@@ -603,7 +603,7 @@ func _update_preview() -> void:
 	_clear_plots()
 	preview_key = next_key
 	if cell.x < 0:
-		hover_reason = "請指向地圖格"
+		hover_reason = "Point at a map cell"
 		hud.build_preview = ""
 	elif armed_build == "wall":
 		var count := 0
@@ -619,23 +619,23 @@ func _update_preview() -> void:
 			else:
 				count += 1
 			_plot(Rect2i(segment["cell"], Vector2i.ONE), tint)
-		hud.build_preview = "城牆 · 可蓋 %d 段 · %d 金" % [count, count * int(Catalog.BUILDINGS["wall"]["gold"])]
+		hud.build_preview = "Wall · %d sections · %d gold" % [count, count * int(Catalog.BUILDINGS["wall"]["gold"])]
 	else:
 		var tint := Color(.32, .91, .63, .57) if hover_reason.is_empty() else Color(.95, .23, .18, .58)
 		_plot(area, tint)
-		hud.build_preview = "%s · %d×%d 格" % [Catalog.BUILDINGS[armed_build]["name"], area.size.x, area.size.y]
+		hud.build_preview = "%s · %d×%d cells" % [Catalog.BUILDINGS[armed_build]["name"], area.size.x, area.size.y]
 
 func save_game() -> void:
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.WRITE)
-	if file==null:hud.notify("存檔失敗：無法寫入。",true);return
+	if file==null:hud.notify("Save failed: cannot write.",true);return
 	file.store_var({"game":game.snapshot(),"camera_2d":camera.position,"zoom_2d":camera.zoom.x,"speed":speed,"movement_phase":movement_phase})
-	hud.notify("對局已儲存。")
+	hud.notify("Match saved.")
 
 func load_game() -> void:
-	if not FileAccess.file_exists("user://quick_save.dat"):hud.notify("目前沒有存檔。",true);return
+	if not FileAccess.file_exists("user://quick_save.dat"):hud.notify("There is no save yet.",true);return
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.READ)
 	var data=file.get_var(false)
-	if not data is Dictionary or not data.has("game"):hud.notify("存檔格式不正確。",true);return
+	if not data is Dictionary or not data.has("game"):hud.notify("Save format is invalid.",true);return
 	clear_match_visuals();game=MatchSim.new();game.restore(data["game"])
 	_build_world()
 	var old_camera: Vector3 = data.get("camera", Vector3(34, 0, 34))
@@ -644,20 +644,20 @@ func load_game() -> void:
 	camera.force_update_scroll()
 	speed=data.get("speed",1);paused=true;motion_accum=0;result_shown=false;view_seat=0;selected_id=-1
 	movement_phase = clampi(int(data.get("movement_phase", 0)), 0, MOVEMENT_STEPS_PER_SECOND - 1)
-	hud.overlay.visible=false;hud.map.setup(self);hud.show_tab("civil");_sync();hud.notify("已讀取；目前暫停，按 Space 繼續。")
+	hud.overlay.visible=false;hud.map.setup(self);hud.show_tab("civil");_sync();hud.notify("Loaded; paused for now, press Space to continue.")
 
 func clear_match_visuals() -> void:
 	clear_selection()
 	cancel_build();bodies.clear()
 	if is_instance_valid(world):remove_child(world);world.queue_free()
 
-func new_match(seed: int,kingdom: String,random_role: bool) -> void:
+func new_match(seed: int,kingdom: String,random_role: bool,survival_mode: bool = true) -> void:
 	clear_match_visuals()
 	var rng =RandomNumberGenerator.new();rng.seed=seed
 	var pool: Array=["frank","byzantine","arab","persian","sengoku","ming"];pool.erase(kingdom)
 	var list: Array=[kingdom]
 	for i in range(3):
 		var index =rng.randi_range(0,pool.size()-1);list.append(pool.pop_at(index))
-	game=MatchSim.new();game.setup(seed,list,rng.randi_range(0 if random_role else 1,3),true)
+	game=MatchSim.new();game.setup(seed,list,rng.randi_range(0 if random_role else 1,3),survival_mode)
 	view_seat=0;selected_id=-1;motion_accum=0;movement_phase=0;result_shown=false
 	_build_world();_focus_keep(0);hud.map.setup(self);hud.show_tab("civil");_sync()

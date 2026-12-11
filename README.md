@@ -1,17 +1,41 @@
-# 《四境：地獄門》
+# Four Realms: Hell Gate
 
-斜俯視 2.5D 即時戰略防守遊戲，使用 Godot 4.7.2。
+An isometric 2.5D real-time strategy defence game, built with Godot 4.7.2.
 
-## 開始遊戲
+## Getting started
 
-下載並解壓 Releases 裡的專案 ZIP，或複製本倉庫。在 Godot 專案管理器選「匯入」，找到解壓後的 `project.godot`，按 **F5** 執行，再選「開始防守」。
+Download and unzip the project archive from Releases, or clone this repository.
+In the Godot project manager choose **Import**, select the unzipped `project.godot`,
+press **F5**, then choose **Start match**.
 
-守住自己的主堡，在 20 分鐘內清除全部 25 波敵軍。首波於 36 秒後抵達，之後每隔 36 秒出現一波。潮主在第 15 分鐘率領最後一波。場上殘留的敵軍會繼續作戰，時間到仍未清除就會落敗。其餘三國由電腦操作。
+Hold your keep and clear all 25 enemy waves within 20 minutes. The first wave arrives
+after 36 seconds, then every 36 seconds after that. The tide lord leads the final wave
+at minute 15. Enemies left on the field keep fighting; if time runs out before the field
+is clear, you lose. The other three kingdoms are run by the computer.
 
-戰場使用 Godot 的 2D 節點與正交等角貼圖。軍隊有八向待機、移動、攻擊和倒下動畫。陣營以腳底顏色辨識，受傷或選取時顯示血條。三套建築按地格尺寸繪製。
+The battlefield uses Godot 2D nodes with orthographic isometric sprites. Armies have
+eight-direction idle, move, attack and death animations. Factions are identified by the
+colour under each unit; health bars appear when a unit is wounded or selected. Three
+building sets are drawn to grid size.
 
-## 操作
+## Controls
 
-WASD 平移、中鍵拖曳、滾輪縮放。左鍵點選或拖曳框選，Shift 加選，右鍵移動或接戰。士兵會自動攻擊射程內的敵人，敵人離開射程或倒下時會繼續原本的移動路線。建造時左鍵放置、右鍵取消。城牆可用左鍵拖曳整排，放開時建造合法且付得起的區段。X 停止並固守，Esc 取消選取。Space 暫停，H 或 F 回城，G 看地獄城，B 民生、N 軍事、V 陸軍、M 海軍，F5／F9 遊戲內存讀。
+**WASD** pan, **middle-drag** pan, **wheel** zoom. **Left-click** select or drag to
+box-select, **Shift** add to selection, **right-click** move or engage. Soldiers attack
+enemies in range automatically and resume their route when the enemy leaves range or
+falls. While building, **left-click** places and **right-click** cancels. Walls can be
+dragged out as a whole row; on release, legal and affordable sections are built.
+**X** stops and holds, **Esc** clears the selection. **Space** pauses, **H** or **F**
+returns to your keep, **G** looks at Hell, **B** civil, **N** military, **V** army,
+**M** navy, **F5** and **F9** save and load in game.
 
-[RULES.txt](RULES.txt) 保存早期的臥底攻城規則。正常新局使用 25 波防守規則。舊存檔讀取時會沿用它原本的玩法。
+[RULES.txt](RULES.txt) keeps the earlier hidden-traitor siege rules. A normal new match
+uses the 25-wave defence rules. Old saves keep the rules they were played under.
+
+## Game modes
+
+- **25-wave defence** — the default. Hold your keep and clear all 25 waves in 20 minutes.
+- **Traitor siege** — one of four kingdoms is secretly a traitor. The three loyal kingdoms
+  must break Hell Gate and destroy Hell Keep; the traitor wins if two keeps fall or the
+  doom clock runs out. This mode is still being balanced: the computer kingdoms do not yet
+  coordinate the inner-ring ritual that drops Hell Keep's shield.
