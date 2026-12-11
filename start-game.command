@@ -18,5 +18,5 @@ if [[ -n "$engine_path" && -x "$engine_path" ]]; then
   "$engine_path" --headless --editor --import --path "$project_dir" >/dev/null 2>&1
   exec "$engine_path" --path "$project_dir"
 fi
-print '找不到 Godot。請在 Godot 4.7.2 匯入這個資料夾的 project.godot，按 F5。'
-read -r '?按 Enter 關閉。'
+print 'Godot was not found. Import project.godot from this folder in Godot 4.7.2, then press F5.'
+read -r '?Press Enter to close.'

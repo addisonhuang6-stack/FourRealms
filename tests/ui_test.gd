@@ -24,8 +24,8 @@ func run() -> void:
 	for card in main.hud.cards:
 		if card["proto"]=="spear":spear_reason=card["button"].text;expect(card["button"].disabled,"Locked recruit button disabled")
 		if card["proto"]=="silver":
-			expect(not card["building"] and not card["button"].text.contains("銀礦"), "Silver guard is a recruit, even though the mine shares its identifier")
-	expect(spear_reason.contains("需要兵營"),"Prerequisite explained on card")
+			expect(not card["building"] and not card["button"].text.contains("Silver Mine"), "Silver guard is a recruit, even though the mine shares its identifier")
+	expect(spear_reason.contains("Needs Barracks"),"Prerequisite explained on card")
 	main.game.order(0,"build",{"proto":"barracks","x":7,"y":9});main.hud.refresh_cards()
 	for card in main.hud.cards:
 		if card["proto"]=="spear":expect(not card["button"].disabled,"Recruit button unlocks after building")
@@ -100,7 +100,7 @@ func run() -> void:
 	var wall_to := Vector2i(7, 4)
 	for y in range(4, 7): main.game.terrain[y][7] = "grass"
 	var wall_plan: Array[Dictionary] = main.game.wall_plan(0, wall_from, wall_to)
-	expect(wall_plan[0]["reason"] == "" and wall_plan[1]["reason"] == "" and wall_plan[2]["reason"] == "資源不夠", "Wall preview accounts for planned connections and total cost")
+	expect(wall_plan[0]["reason"] == "" and wall_plan[1]["reason"] == "" and wall_plan[2]["reason"] == "Not enough resources", "Wall preview accounts for planned connections and total cost")
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true

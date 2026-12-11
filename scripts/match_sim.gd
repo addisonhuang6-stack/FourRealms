@@ -104,13 +104,13 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 + side.x * 0.45, origin.y + dir.y * 1.45 + side.y * 0.45, seat)
 		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 - side.x * 0.45, origin.y + dir.y * 1.45 - side.y * 0.45, seat)
 		_spawn_actor(seat, str(signature[kingdoms[seat]]), origin.x + dir.x * 1.05, origin.y + dir.y * 1.05, seat)
-	say("守住你的主堡，清除第 25 波後獲勝。" if survival else "四國立城。地獄門在地圖正中。摧毀它，忠臣獲勝。")
+	say("Hold your keep and win by clearing wave 25." if survival else "Four kingdoms stand. Hell Gate is at the center of the map. Destroy it and the loyal side wins.")
 
 func order(seat: int, kind: String, payload: Dictionary) -> String:
 	if winner != "":
-		return "這局已經結束"
+		return "This match is already over"
 	if seat < 0 or seat > 3:
-		return "沒有這個座位"
+		return "That seat does not exist"
 	return _run_order(seat, kind, payload)
 
 func step(movement_seconds: float = 1.0) -> void:
@@ -156,11 +156,11 @@ func pop_cap(seat: int) -> int:
 
 func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if fallen[seat]:
-		return "王國已經陷落"
+		return "That kingdom has already fallen"
 	if kind == "permit":
 		var other := int(payload.get("target", -1))
 		if other < 0 or other > 3 or other == seat:
-			return "請選另一個王國"
+			return "Choose another kingdom"
 		if bool(payload.get("allow", true)):
 			permits[Vector2i(seat, other)] = true
 		else:
@@ -168,7 +168,7 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 		return ""
 	if kind == "rally":
 		ai_rally = true
-		say("%s請求三國協同出征" % Catalog.SEAT_NAME[seat])
+		say("%s asks the three kingdoms to march together" % Catalog.SEAT_NAME[seat])
 		return ""
 	if kind == "build":
 		return _build(seat, str(payload["proto"]), int(payload["x"]), int(payload["y"]), int(payload.get("wall_axis", -1)))
@@ -179,7 +179,7 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if kind == "stance":
 		var stance := str(payload["stance"])
 		if stance != "defend" and stance != "siege":
-			return "沒有這種姿態"
+			return "That is not a stance"
 		var ids: Array = payload.get("ids", [])
 		if ids.is_empty():
 			default_stance[seat] = stance
@@ -191,25 +191,25 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 		return ""
 	if kind == "vote":
 		if tick > council_until or council_until == 0:
-			return "評議會沒有召開"
+			return "The council is not in session"
 		var target := int(payload["target"])
 		if target < 0 or target > 3:
-			return "沒有這個座位"
+			return "That seat does not exist"
 		if target == seat:
-			return "不能投自己"
+			return "You cannot vote for yourself"
 		if fallen[target]:
-			return "這座王國已陷落"
+			return "That kingdom has fallen"
 		votes[seat] = target
 		return ""
 	if kind == "traitor":
 		return _traitor(seat, payload)
-	return "不認識的命令"
+	return "Unknown order"
 
 func _build(seat: int, proto: String, x: int, y: int, wall_axis: int = -1) -> String:
 	if exiled[seat]:
-		return "被放逐的王國不能建造"
+		return "An exiled kingdom cannot build"
 	if not Catalog.BUILDINGS.has(proto) or proto == "keep":
-		return "不能蓋這個"
+		return "That cannot be built"
 	var reason := _build_reason(seat, proto, x, y)
 	if reason != "":
 		return reason
@@ -260,7 +260,7 @@ func _build_reason(seat: int, proto: String, x: int, y: int) -> String:
 	if not reason.is_empty(): return reason
 	var spec: Dictionary = Catalog.BUILDINGS[proto]
 	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]):
-		return "資源不夠"
+		return "Not enough resources"
 	return ""
 
 func _build_site_reason(seat: int, proto: String, anchor: Vector2i, network: Dictionary) -> String:
@@ -276,9 +276,9 @@ func _build_site_reason(seat: int, proto: String, anchor: Vector2i, network: Dic
 				connected = connected or network.has(adjacent)
 			for other in _foreign_touch(seat, column, row):
 				if not permits.has(Vector2i(int(other), seat)):
-					return "挨著別國的城，要對方開門"
-	if proto == "dock" and not coastal: return "船屋要靠海、河或湖"
-	if not connected: return "必須接著自己的城往外蓋"
+					return "That touches another kingdom. They must allow it"
+	if proto == "dock" and not coastal: return "A dock must touch sea, river, or lake"
+	if not connected: return "Build outward from your own city"
 	return ""
 
 func wall_vertical(seat: int, cell: Vector2i) -> bool:
@@ -312,7 +312,7 @@ func wall_plan(seat: int, start: Vector2i, target: Vector2i) -> Array[Dictionary
 		elif not joined:
 			reason = _build_site_reason(seat, "wall", cell, network)
 			if reason.is_empty() and (gold[seat] < (count + 1) * gold_cost or silver[seat] < (count + 1) * silver_cost):
-				reason = "資源不夠"
+				reason = "Not enough resources"
 			if reason.is_empty():
 				network[cell] = true
 				count += 1
@@ -321,54 +321,54 @@ func wall_plan(seat: int, start: Vector2i, target: Vector2i) -> Array[Dictionary
 
 func _build_cell_reason(proto: String, x: int, y: int) -> String:
 	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE:
-		return "出了地圖"
+		return "That is off the map"
 	if Catalog.in_hell(x, y):
-		return "地獄城範圍裡不能蓋"
+		return "You cannot build inside the Hell city"
 	var ground := str(terrain[y][x])
 	if proto == "dock":
 		if ground in ["sea", "lake", "river", "mountain", "road", "bridge", "pass", "hell"]:
-			return "船屋要建在靠水的岸上"
+			return "Build the dock on the shore, beside water"
 	elif ground in ["sea", "lake", "river"]:
-		return "這裡是水，陸軍蓋不了"
+		return "That is water. An army cannot build there"
 	elif ground == "mountain":
 		if proto != "tower":
-			return "山上只能建箭塔"
+			return "Only a tower can be built on a mountain"
 	elif ground in ["road", "bridge", "pass"]:
-		return "主幹道上不能蓋"
+		return "You cannot build on the trunk road"
 	elif proto == "farm" and ground != "grass":
-		return "農田要在草原"
+		return "A farm must be on grass"
 	if _structure_at(x, y).size() > 0:
-		return "這裡已經有建築"
+		return "Something is already built here"
 	return ""
 
 func train_reason(seat: int, proto: String) -> String:
 	if winner != "":
-		return "這局已結束"
+		return "This match is over"
 	if fallen[seat]:
-		return "王國已陷落"
+		return "The kingdom has fallen"
 	if exiled[seat]:
-		return "被放逐的王國不能徵兵"
+		return "An exiled kingdom cannot recruit"
 	var kingdom := kingdoms[seat]
 	var mapped := Catalog.resolve_unit(kingdom, proto)
 	if not Catalog.UNITS.has(mapped):
-		return "沒有這個兵種"
+		return "That unit does not exist"
 	var unit: Dictionary = Catalog.UNITS[mapped]
 	if str(unit["kingdom"]) != "" and str(unit["kingdom"]) != kingdom:
-		return "這個兵不屬於本國"
+		return "That unit is not from this kingdom"
 	if "hell" in unit["tags"]:
-		return "不能徵地獄兵"
+		return "Hell units cannot be recruited"
 	if not _has_building(seat, str(unit["building"])):
-		return "需要%s" % Catalog.BUILDINGS[str(unit["building"])]["name"]
+		return "Needs %s" % Catalog.BUILDINGS[str(unit["building"])]["name"]
 	if pop_used(seat) + int(unit["pop"]) > pop_cap(seat):
-		return "人口不夠"
+		return "Not enough population"
 	var cost := Catalog.sapper_cost(kingdom, mapped)
 	if gold[seat] < cost.x or silver[seat] < cost.y:
-		return "資源不夠"
+		return "Not enough resources"
 	var spot := _spawn_point(seat, mapped)
 	if spot == Vector2.ZERO:
 		if "navy" in unit["tags"]:
-			return "船要從船屋旁的水裡下水"
-		return "主堡不在，沒有地方列隊"
+			return "A ship must launch from the water beside a dock"
+		return "The keep is gone, so there is nowhere to muster"
 	return ""
 
 func _train(seat: int, proto: String) -> String:
@@ -385,32 +385,32 @@ func _train(seat: int, proto: String) -> String:
 
 func _traitor(seat: int, payload: Dictionary) -> String:
 	if seat != traitor or revealed:
-		return "沒有這項命令"
+		return "That order does not exist"
 	if exiled[seat]:
-		return "被放逐之後不能再用血契"
+		return "An exile can no longer use a blood pact"
 	var action := str(payload["action"])
 	var key := "%d:%s" % [seat, action]
 	if tick < int(cooldowns.get(key, 0)):
-		return "血契還在冷卻"
+		return "That blood pact is still cooling down"
 	if action == "skew":
 		var lane := int(payload["lane"])
 		if lane < 0 or lane > 3:
-			return "沒有這條路"
+			return "That road does not exist"
 		tide_bias[lane] = float(tide_bias.get(lane, 0.0)) + 0.3
 		cooldowns[key] = tick + 90
 		return ""
 	if action == "skim":
 		var target := int(payload.get("target", -1))
 		if target < 0 or target > 3 or fallen[target]:
-			return "請選仍在的王國"
+			return "Choose a kingdom that still stands"
 		skim_next[target] = true
 		cooldowns[key] = tick + 70
 		return ""
 	if action == "alarm":
 		var target := int(payload.get("target", -1))
 		if target < 0 or target > 3:
-			return "請選一個方向"
-		say("警報：墮騎士正向%s王國前進" % Catalog.SEAT_NAME[target])
+			return "Choose a direction"
+		say("Alert: a fallen knight marches on the %s kingdom" % Catalog.SEAT_NAME[target])
 		cooldowns[key] = tick + 60
 		return ""
 	if action == "crack":
@@ -419,22 +419,22 @@ func _traitor(seat: int, payload: Dictionary) -> String:
 			if int(structure["id"]) != target_id:
 				continue
 			if str(structure["proto"]) not in ["wall", "corner", "gate"] or float(structure["hp"]) <= 0:
-				return "只能選仍在的王國城牆、牆角或城門"
+				return "Choose a standing wall, corner, or gate"
 			for actor in actors:
 				if int(actor["owner"]) < 0 and float(actor["hp"]) > 0 and Vector2(float(actor["x"])-float(structure["x"])-0.5,float(actor["y"])-float(structure["y"])-0.5).length() <= 3.0:
-					return "目標附近正在交戰"
+					return "There is a fight near that target"
 			structure["hp"] = maxf(1.0, float(structure["hp"]) * 0.5)
 			cooldowns[key] = tick + 120
-			say("一段城防在沒有戰鬥時受損")
+			say("A stretch of wall was damaged without a fight")
 			return ""
-		return "請先在地圖上選一段城防"
+		return "Select a stretch of wall on the map first"
 	if action == "sacrifice":
 		if channel_done[seat] > tick:
-			return "領主已經不在前線"
+			return "The lord is already away from the front"
 		channel_done[seat] = tick + 20
 		cooldowns[key] = tick + 90
 		return ""
-	return "沒有這種血契"
+	return "That blood pact does not exist"
 
 func _ai() -> void:
 	if tick % 5 != 0:
@@ -561,7 +561,7 @@ func _upkeep() -> void:
 				break
 			payroll -= int(Catalog.UNITS[actor["proto"]]["upkeep"])
 			actor["hp"] = 0.0
-			say("%s的%s因為欠餉逃走" % [Catalog.SEAT_NAME[seat], Catalog.UNITS[actor["proto"]]["name"]])
+			say("A %s %s deserts for lack of pay" % [Catalog.SEAT_NAME[seat], Catalog.UNITS[actor["proto"]]["name"]])
 		gold[seat] -= payroll
 
 func _caravans() -> void:
@@ -588,9 +588,9 @@ func _caravans() -> void:
 		var gained := Catalog.silver_from_ore(kingdoms[owner], int(caravan["ore"]))
 		silver[owner] += gained
 		if caravan["skimmed"]:
-			say("%s的銀車短收，入庫%d銀" % [Catalog.SEAT_NAME[owner], gained])
+			say("The %s silver cart comes up short and delivers %d silver" % [Catalog.SEAT_NAME[owner], gained])
 		else:
-			say("%s的銀車入庫%d銀" % [Catalog.SEAT_NAME[owner], gained])
+			say("The %s silver cart delivers %d silver" % [Catalog.SEAT_NAME[owner], gained])
 	caravans = still
 
 # Each prototype represents units that can traverse the same terrain.
@@ -641,7 +641,7 @@ func _update_tactical_obstacles() -> void:
 func _order_tactical(seat: int, payload: Dictionary) -> String:
 	var destination: Vector2i = payload["cell"]
 	if not Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(destination):
-		return "請選擇地圖內的位置"
+		return "Choose a place on the map"
 	var selected := {}
 	for id in payload["ids"]:
 		selected[int(id)] = true
@@ -682,7 +682,7 @@ func _order_tactical(seat: int, payload: Dictionary) -> String:
 		actor["tactical_index"] = 0
 		actor["tactical_target"] = target_id
 		issued += 1
-	return "" if issued > 0 else "所選部隊無法抵達這個位置"
+	return "" if issued > 0 else "The selected troops cannot reach that place"
 
 func _move() -> void:
 	advance_movement(1.0, true)
@@ -851,7 +851,7 @@ func _spawns() -> void:
 	if tick == 900 and not tidelord_spawned:
 		tidelord_spawned = true
 		_spawn_hell("hell-tidelord", 0, 1)
-		say("潮主從北門出來了")
+		say("The Tidelord has come out of the north gate")
 	if tick < Catalog.GRACE:
 		return
 	if (tick - Catalog.GRACE) % 20 == 0:
@@ -865,7 +865,7 @@ func _spawn_survival_wave() -> void:
 		return
 	wave += 1
 	next_wave_tick = tick + Catalog.WAVE_INTERVAL
-	say("第 %d / %d 波開始" % [wave, Catalog.WAVE_COUNT])
+	say("Wave %d of %d begins" % [wave, Catalog.WAVE_COUNT])
 	var foot := 1 + floori((wave - 1) / 5.0)
 	for lane in range(4):
 		if fallen[lane]:
@@ -880,7 +880,7 @@ func _spawn_survival_wave() -> void:
 	if wave == Catalog.WAVE_COUNT:
 		tidelord_spawned = true
 		_spawn_hell("hell-tidelord", 0, 1)
-		say("最後一波：潮主攻向你的主堡。")
+		say("Last wave: the Tidelord marches on your keep.")
 
 func remaining_invaders() -> int:
 	var count := 0
@@ -910,11 +910,11 @@ func _tide() -> void:
 			_spawn_hell("hell-bird", lane, 1)
 		if minute >= 18 and minute % 2 == 0:
 			_spawn_hell("hell-knight", lane, 1)
-	say("潮水從地獄城湧出")
+	say("The tide pours out of the Hell city")
 	if minute >= 15 and not tidelord_spawned:
 		tidelord_spawned = true
 		_spawn_hell("hell-tidelord", 0, 1)
-		say("潮主從地獄城出來了")
+		say("The Tidelord has come out of the Hell city")
 
 func _shield() -> void:
 	var breached := false
@@ -934,10 +934,10 @@ func _shield() -> void:
 		shield_charge += rate
 		if shield_charge >= float(Catalog.SHIELD_NEED) and not shield_down:
 			shield_down = true
-			say("三座王國站住內郭，主堡護盾降下")
+			say("Three kingdoms hold the inner court. The keep shield drops")
 	else:
 		if shield_down:
-			say("立足點不足，主堡護盾重新合上")
+			say("The foothold is lost. The keep shield closes again")
 		shield_down = false
 		shield_charge = 0.0
 
@@ -946,7 +946,7 @@ func _open_council() -> void:
 		councils_used[tick] = true
 		council_until = tick + Catalog.COUNCIL_OPEN
 		votes = {}
-		say("評議會召開，四十五秒內可投票放逐")
+		say("The council is open. You have forty-five seconds to vote an exile")
 
 func _close_council() -> void:
 	if council_until != 0 and tick == council_until:
@@ -971,14 +971,14 @@ func _resolve_votes() -> void:
 		elif count == best_count and count > 0:
 			leaders.append(target)
 	if best_count < 2 or leaders.size() != 1:
-		say("評議會沒有放逐任何人")
+		say("The council exiles no one")
 		return
 	var target := leaders[0]
 	exiled[target] = true
 	if target == traitor:
-		_reveal("評議會放逐了臥底")
+		_reveal("The council exiled the traitor")
 	else:
-		say("評議會放逐了%s，城還在，只是停產" % Catalog.SEAT_NAME[target])
+		say("The council exiles %s. The city stands, but it stops producing" % Catalog.SEAT_NAME[target])
 
 func _channels() -> void:
 	for seat in range(4):
@@ -987,11 +987,11 @@ func _channels() -> void:
 		if revealed and seat == traitor:
 			continue
 		pact += 1
-		say("%s的領主離開了前線" % Catalog.SEAT_NAME[seat])
+		say("The lord of %s has left the front" % Catalog.SEAT_NAME[seat])
 		if pact >= 3:
 			pact = 0
 			doom = maxi(tick + 1, doom - 60)
-			say("末日鐘往前跳了一分鐘")
+			say("The doom clock jumps forward one minute")
 
 func _victory() -> void:
 	if winner != "":
@@ -999,13 +999,13 @@ func _victory() -> void:
 	if survival:
 		if fallen[0]:
 			winner = "hell"
-			win_reason = "你的主堡陷落"
+			win_reason = "Your keep has fallen"
 		elif wave == Catalog.WAVE_COUNT and remaining_invaders() == 0:
 			winner = "defenders"
-			win_reason = "守住主堡，已清除全部 25 波攻勢"
+			win_reason = "The keep held, and all 25 waves are cleared"
 		elif tick >= Catalog.SURVIVAL_LIMIT:
 			winner = "hell"
-			win_reason = "20 分鐘時限已到，未清除全部 25 波攻勢"
+			win_reason = "The 20 minutes ran out before all 25 waves were cleared"
 		return
 	var down := 0
 	for flag in fallen:
@@ -1013,18 +1013,18 @@ func _victory() -> void:
 			down += 1
 	if down >= 2:
 		winner = "traitor"
-		win_reason = "兩座主堡陷落"
-		say("兩座王國陷落，臥底獲勝")
+		win_reason = "Two keeps have fallen"
+		say("Two kingdoms have fallen. The traitor wins")
 		return
 	if float(hell_keep["hp"]) <= 0.0:
 		winner = "loyal"
-		win_reason = "地獄門被摧毀"
-		say("地獄門摧毀，忠臣獲勝")
+		win_reason = "Hell Gate is destroyed"
+		say("Hell Gate is destroyed. The loyal side wins")
 		return
 	if tick >= doom:
 		winner = "traitor"
-		win_reason = "末日鐘"
-		say("末日鐘走完，臥底獲勝")
+		win_reason = "Doom clock"
+		say("The doom clock ran out. The traitor wins")
 
 func _cleanup() -> void:
 	var sunk := {}
@@ -1034,7 +1034,7 @@ func _cleanup() -> void:
 	for actor in actors:
 		if int(actor["aboard"]) != 0 and sunk.has(int(actor["aboard"])) and float(actor["hp"]) > 0.0:
 			actor["hp"] = 0.0
-			say("%s隨船落水" % Catalog.UNITS[actor["proto"]]["name"])
+			say("The %s goes down with the ship" % Catalog.UNITS[actor["proto"]]["name"])
 	var alive: Array = []
 	for actor in actors:
 		if float(actor["hp"]) <= 0.0:
@@ -1111,11 +1111,11 @@ func _structure_down(structure: Dictionary) -> void:
 	var owner := int(structure["owner"])
 	if str(structure["proto"]) == "keep" and owner >= 0 and not fallen[owner]:
 		fallen[owner] = true
-		say("%s的主堡陷落" % Catalog.SEAT_NAME[owner])
+		say("The %s keep has fallen" % Catalog.SEAT_NAME[owner])
 		if owner == traitor:
-			_reveal("臥底的主堡陷落，身份公開")
+			_reveal("The traitor's keep has fallen, and the traitor is revealed")
 	if str(structure["proto"]) == "hell_gate":
-		say("地獄城朝向%s的門被打開了" % Catalog.SEAT_NAME[int(structure["lane"])])
+		say("The Hell gate facing %s is open" % Catalog.SEAT_NAME[int(structure["lane"])])
 
 func _bounty(actor: Dictionary, killer: int) -> void:
 	if int(actor["owner"]) >= 0 or killer < 0:
@@ -1126,7 +1126,7 @@ func _bounty(actor: Dictionary, killer: int) -> void:
 	gold[killer] += int(reward[0])
 	silver[killer] += int(reward[1])
 	if int(reward[1]) > 0:
-		say("%s解決了%s，得到%d銀" % [Catalog.SEAT_NAME[killer], Catalog.UNITS[actor["proto"]]["name"], int(reward[1])])
+		say("%s destroys a %s and gains %d silver" % [Catalog.SEAT_NAME[killer], Catalog.UNITS[actor["proto"]]["name"], int(reward[1])])
 
 func _damage(actor: Dictionary, target: Dictionary) -> float:
 	var proto := str(actor["proto"])
@@ -1703,10 +1703,10 @@ func _hash(ix: int, iy: int, seed: int) -> float:
 
 
 func build_reason(seat: int, proto: String, x: int, y: int) -> String:
-	if winner != "": return "這局已結束"
-	if fallen[seat]: return "王國已陷落"
-	if exiled[seat]: return "放逐後不能建造"
-	if not Catalog.BUILDINGS.has(proto) or proto == "keep": return "不能建造"
+	if winner != "": return "This match is over"
+	if fallen[seat]: return "The kingdom has fallen"
+	if exiled[seat]: return "An exile cannot build"
+	if not Catalog.BUILDINGS.has(proto) or proto == "keep": return "That cannot be built"
 	return _build_reason(seat, proto, x, y)
 
 func upkeep_total(seat: int) -> int:

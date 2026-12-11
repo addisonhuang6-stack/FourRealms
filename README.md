@@ -1,17 +1,17 @@
-# 《四境：地獄門》
+# Four Realms: Hell Gate
 
-斜俯視 2.5D 即時戰略防守遊戲，使用 Godot 4.7.2。
+An angled 2.5D real-time defense game, made with Godot 4.7.2.
 
-## 開始遊戲
+## Start
 
-下載並解壓 Releases 裡的專案 ZIP，或複製本倉庫。在 Godot 專案管理器選「匯入」，找到解壓後的 `project.godot`，按 **F5** 執行，再選「開始防守」。
+Download and unzip the project from Releases, or clone this repository. In the Godot project manager choose Import, select the unpacked `project.godot`, press **F5**, then choose **Start defense**.
 
-守住自己的主堡，在 20 分鐘內清除全部 25 波敵軍。首波於 36 秒後抵達，之後每隔 36 秒出現一波。潮主在第 15 分鐘率領最後一波。場上殘留的敵軍會繼續作戰，時間到仍未清除就會落敗。其餘三國由電腦操作。
+Hold your keep and clear all 25 enemy waves within 20 minutes. The first wave arrives after 36 seconds, and a new wave arrives every 36 seconds. The Tidelord leads the last wave at 15 minutes. Enemies left on the field keep fighting, and you lose if they are still there when time runs out. The other three kingdoms are controlled by the computer.
 
-戰場使用 Godot 的 2D 節點與正交等角貼圖。軍隊有八向待機、移動、攻擊和倒下動畫。陣營以腳底顏色辨識，受傷或選取時顯示血條。三套建築按地格尺寸繪製。
+The field uses Godot 2D nodes and flat isometric art. Armies have eight-direction idle, move, attack, and death clips. A kingdom is known by the color under its feet. A health bar shows when a unit is hurt or selected. The three building sets are drawn to the grid.
 
-## 操作
+## Controls
 
-WASD 平移、中鍵拖曳、滾輪縮放。左鍵點選或拖曳框選，Shift 加選，右鍵移動或接戰。士兵會自動攻擊射程內的敵人，敵人離開射程或倒下時會繼續原本的移動路線。建造時左鍵放置、右鍵取消。城牆可用左鍵拖曳整排，放開時建造合法且付得起的區段。X 停止並固守，Esc 取消選取。Space 暫停，H 或 F 回城，G 看地獄城，B 民生、N 軍事、V 陸軍、M 海軍，F5／F9 遊戲內存讀。
+Pan with WASD, drag with the middle mouse button, and zoom with the wheel. Left-click selects, and dragging a box selects several. Shift adds to the selection. Right-click moves or attacks. Soldiers automatically attack enemies in range, then resume their route when the enemy leaves range or falls. While building, left-click places and right-click cancels. Drag with the left button to place a run of wall, and release to build the stretches you can afford. X holds position. Esc clears the selection. Space pauses. H or F returns to your keep. G looks at the Hell city. B is town, N is forts, V is army, and M is navy. F5 saves and F9 loads.
 
-[RULES.txt](RULES.txt) 保存早期的臥底攻城規則。正常新局使用 25 波防守規則。舊存檔讀取時會沿用它原本的玩法。
+[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. A normal new match uses the 25-wave defense rules. An old save keeps the rules it was played with.
