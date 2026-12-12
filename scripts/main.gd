@@ -505,7 +505,7 @@ func arm_build(proto: String) -> void:
 	if view_seat!=0:return
 	if proto != armed_build: cancel_build()
 	armed_build=proto;preview_key.clear()
-	hud.notify("Click for one wall, or drag a row. Right-click cancels." if proto == "wall" else "Place %s on a green tile. Right-click cancels."%Catalog.BUILDINGS[proto]["name"])
+	hud.notify("Click for one wall, or drag a line. A bend places a corner. Right-click cancels." if proto == "wall" else "Place %s on a green tile. Right-click cancels."%Catalog.BUILDINGS[proto]["name"])
 	_update_preview();hud.refresh_cards()
 
 func train_unit(proto: String) -> void:
@@ -531,12 +531,13 @@ func _commit_wall(start: Vector2i, target: Vector2i) -> void:
 			continue
 		if segment["joined"]: continue
 		var cell: Vector2i = segment["cell"]
-		var error := str(game.order(0, "build", {"proto": "wall", "x": cell.x, "y": cell.y, "wall_axis": axis}))
+		var piece := str(segment.get("proto", "wall"))
+		var error := str(game.order(0, "build", {"proto": piece, "x": cell.x, "y": cell.y, "wall_axis": int(segment.get("axis", axis))}))
 		if not error.is_empty():
 			reason = error
 			break
 		count += 1
-	var message := "Built %d wall segments" % count if count > 0 else "Defenses already stand here"
+	var message := "Built %d pieces" % count if count > 0 else "Defenses already stand here"
 	if not reason.is_empty(): message = "%s · %s" % [message, reason] if count > 0 else reason
 	hud.notify(message, count == 0 and not reason.is_empty())
 	_sync()
@@ -607,6 +608,8 @@ func _update_preview() -> void:
 		hud.build_preview = ""
 	elif armed_build == "wall":
 		var count := 0
+		var corners := 0
+		var gold_cost := 0
 		hover_reason = ""
 		for segment in plan:
 			var reason: String = segment["reason"]
@@ -617,9 +620,17 @@ func _update_preview() -> void:
 			elif segment["joined"]:
 				tint = Color(.36, .64, .95, .63)
 			else:
+				var piece := str(segment.get("proto", "wall"))
 				count += 1
+				gold_cost += int(Catalog.BUILDINGS[piece]["gold"])
+				if piece == "corner":
+					corners += 1
+					tint = Color(.45, .78, .96, .62)
 			_plot(Rect2i(segment["cell"], Vector2i.ONE), tint)
-		hud.build_preview = "Wall · %d segments · %d gold" % [count, count * int(Catalog.BUILDINGS["wall"]["gold"])]
+		if corners > 0:
+			hud.build_preview = "Wall · %d pieces, %d corners · %d gold" % [count, corners, gold_cost]
+		else:
+			hud.build_preview = "Wall · %d segments · %d gold" % [count, gold_cost]
 	else:
 		var tint := Color(.32, .91, .63, .57) if hover_reason.is_empty() else Color(.95, .23, .18, .58)
 		_plot(area, tint)

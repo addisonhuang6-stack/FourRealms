@@ -37,17 +37,27 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	play("idle" if actor else "rest")
 	var side := float(art["size"])
 	var bounds: Array = art["bounds"][direction if actor or proto == "wall" else 0]
+	var tile: Vector2 = preload("res://scripts/battlefield_2d.gd").HALF_TILE
 	var world_scale := 20.0
 	if not actor:
-		var span := 34.0 if proto == "wall" else 28.0 * float(footprint.x + footprint.y) * .90
+		var span := _structure_span(tile)
 		world_scale = span / maxf(1, float(bounds[2] - bounds[0]) / side * float(art["scale"]))
 	elif proto.begins_with("navy-") or proto in ["ship", "transport", "fireship", "sig-byzantine-dromon", "sig-arab-dhow", "sig-ming-junk", "sig-sengoku-kobaya"]:
 		world_scale = 11.0
 	sprite.scale = Vector2.ONE * world_scale * float(art["scale"]) / side
-	var depth := (float(footprint.x + footprint.y) * 5.0 if not actor else 0.0)
+	# The picture's feet sit on the front tip of the plot. Half of that depth left flat farms in the air.
+	var depth := float(footprint.x + footprint.y) * tile.y * 0.5 if not actor else 0.0
 	var anchor_y := float(bounds[3]) - side * .5
 	sprite.position.y = depth - anchor_y * sprite.scale.y
 	queue_redraw()
+
+func _structure_span(tile: Vector2) -> float:
+	# Wall, gate, and corner share one tile width so a dragged line meets.
+	if proto in ["wall", "gate", "corner"]:
+		return tile.x * 2.0 * 1.08
+	# The market sheet is a loose cluster of stalls, so it is drawn at a full civic lot.
+	var lot := 4.0 if proto == "market" else float(footprint.x + footprint.y)
+	return tile.x * lot * 0.90
 
 func play(next: String) -> void:
 	if next == clip: return

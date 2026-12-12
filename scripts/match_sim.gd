@@ -292,32 +292,54 @@ func wall_vertical(seat: int, cell: Vector2i) -> bool:
 	return vertical > horizontal
 
 func wall_plan(seat: int, start: Vector2i, target: Vector2i) -> Array[Dictionary]:
-	var delta := target - start
-	var horizontal := absi(delta.x) >= absi(delta.y)
-	var distance := delta.x if horizontal else delta.y
-	var step := Vector2i(signi(distance), 0) if horizontal else Vector2i(0, signi(distance))
 	var network := _network(seat)
-	var spec: Dictionary = Catalog.BUILDINGS["wall"]
-	var gold_cost := int(spec["gold"])
-	var silver_cost := int(spec["silver"])
-	var count := 0
+	var spent_gold := 0
+	var spent_silver := 0
 	var plan: Array[Dictionary] = []
-	for index in range(absi(distance) + 1):
-		var cell := start + step * index
+	for step in _wall_steps(start, target):
+		var cell: Vector2i = step["cell"]
+		var proto := str(step["proto"])
 		var existing := _structure_at(cell.x, cell.y)
 		var joined: bool = network.has(cell) and existing.get("proto") in ["wall", "corner", "gate", "tower"]
 		var reason := ""
 		if winner != "" or fallen[seat] or exiled[seat]:
-			reason = build_reason(seat, "wall", cell.x, cell.y)
+			reason = build_reason(seat, proto, cell.x, cell.y)
 		elif not joined:
-			reason = _build_site_reason(seat, "wall", cell, network)
-			if reason.is_empty() and (gold[seat] < (count + 1) * gold_cost or silver[seat] < (count + 1) * silver_cost):
+			reason = _build_site_reason(seat, proto, cell, network)
+			var spec: Dictionary = Catalog.BUILDINGS[proto]
+			if reason.is_empty() and (gold[seat] < spent_gold + int(spec["gold"]) or silver[seat] < spent_silver + int(spec["silver"])):
 				reason = "Not enough resources"
 			if reason.is_empty():
 				network[cell] = true
-				count += 1
-		plan.append({"cell": cell, "reason": reason, "joined": joined})
+				spent_gold += int(spec["gold"])
+				spent_silver += int(spec["silver"])
+		plan.append({"cell": cell, "reason": reason, "joined": joined, "proto": proto, "axis": step["axis"]})
 	return plan
+
+func _wall_steps(start: Vector2i, target: Vector2i) -> Array[Dictionary]:
+	var delta := target - start
+	var steps: Array[Dictionary] = []
+	if delta.x != 0 and delta.y != 0:
+		var along_x := absi(delta.x) >= absi(delta.y)
+		var bend := Vector2i(target.x, start.y) if along_x else Vector2i(start.x, target.y)
+		_append_wall_run(steps, start, bend, true)
+		_append_wall_run(steps, bend, target, false)
+	else:
+		_append_wall_run(steps, start, target, false)
+	return steps
+
+func _append_wall_run(steps: Array[Dictionary], start: Vector2i, target: Vector2i, corner_at_end: bool) -> void:
+	var delta := target - start
+	var horizontal := absi(delta.x) >= absi(delta.y)
+	var distance := delta.x if horizontal else delta.y
+	var step := Vector2i(signi(distance), 0) if horizontal else Vector2i(0, signi(distance))
+	var count := absi(distance)
+	var axis := -1 if count == 0 else (0 if horizontal else 1)
+	for index in range(count + 1):
+		if index == 0 and not steps.is_empty():
+			continue
+		var proto := "corner" if corner_at_end and index == count else "wall"
+		steps.append({"cell": start + step * index, "proto": proto, "axis": axis})
 
 func _build_cell_reason(proto: String, x: int, y: int) -> String:
 	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE:
