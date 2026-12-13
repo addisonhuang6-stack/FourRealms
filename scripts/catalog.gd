@@ -27,6 +27,15 @@ const MINE_GOLD := 18
 const MINE_GOLD_ARAB := 22
 const MARKET_GOLD := 8
 const MINE_ORE := 4
+const START_FOOD := 150
+const PEASANT_FOOD := 25
+const FOOD_SOLDIER := 10
+const FARM_FOOD := 12
+const WORKER_SLOTS := 2
+const PEASANT_FARM_FOOD := 6
+const PEASANT_MINE_GOLD := 6
+const PEASANT_MINE_ORE := 2
+const START_PEASANTS := 2
 const HELL_GATE_HP := 1800
 const HELL_KEEP_HP := 5000
 const MING_WALL_HP := 1.35
@@ -86,7 +95,7 @@ const CIVIL: Array[String] = ["house", "farm", "gold", "silver", "store", "marke
 const MILITARY: Array[String] = ["wall", "corner", "gate", "tower", "barracks", "stable", "range", "smith", "siege"]
 
 const UNIT_ORDER: Array[String] = [
-	"militia", "spear", "archer", "rider", "silver", "warden", "sapper",
+	"peasant", "militia", "spear", "archer", "rider", "silver", "warden", "sapper",
 	"sig-frank-knight", "sig-frank-rider", "sig-byzantine-guard", "sig-byzantine-fire",
 	"sig-arab-spear", "sig-arab-lancer", "sig-persian-breaker", "sig-persian-ballista",
 	"sig-sengoku-samurai", "sig-sengoku-ashigaru", "sig-ming-armor", "sig-ming-crossbow",
@@ -98,6 +107,7 @@ static var UNITS := {}
 
 static func _static_init() -> void:
 	UNITS = {
+	"peasant": _u("Peasant", 0, 0, 1, 0, 40, 0, 4, 0.0, 0.55, ["worker"], "keep"),
 	"militia": _u("Militia", 15, 0, 1, 1, 45, 7, 4, 1.2, 0.55, ["infantry"], "keep"),
 	"spear": _u("Spearman", 30, 0, 1, 1, 70, 9, 4, 1.4, 0.5, ["infantry", "anti_large"], "barracks"),
 	"archer": _u("Archer", 35, 0, 1, 1, 40, 8, 4, 4.5, 0.5, ["infantry", "ranged"], "range"),
@@ -152,6 +162,16 @@ static func sapper_cost(kingdom: String, proto: String) -> Vector2i:
 	if kingdom == "persian" and proto == "sapper":
 		silver = 12
 	return Vector2i(int(unit["gold"]), silver)
+
+static func food_cost(proto: String) -> int:
+	if not UNITS.has(proto):
+		return 0
+	var unit: Dictionary = UNITS[proto]
+	if "hell" in unit["tags"]:
+		return 0
+	if "worker" in unit["tags"]:
+		return PEASANT_FOOD
+	return FOOD_SOLDIER
 
 static func silver_from_ore(kingdom: String, ore: int) -> int:
 	if kingdom == "persian":

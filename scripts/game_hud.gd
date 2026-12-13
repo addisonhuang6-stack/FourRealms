@@ -131,7 +131,7 @@ func build_right() -> void:
 	var ledger := GridContainer.new()
 	ledger.columns = 4
 	box.add_child(ledger)
-	for entry in [["Gold", GOLD], ["Silver", Color("c5d3dc")], ["Ore", Color("c7ae95")], ["Pop", TEAL]]:
+	for entry in [["Gold", GOLD], ["Silver", Color("c5d3dc")], ["Food", Color("9ed36a")], ["Ore", Color("c7ae95")], ["Pop", TEAL]]:
 		var cell := VBoxContainer.new()
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cell.add_theme_constant_override("separation", 1)
@@ -323,7 +323,7 @@ func card_icon(proto: String, is_building: bool) -> Texture2D:
 	return icon_cache.get(key) as Texture2D
 
 func describe_build(proto: String) -> String:
-	return {"house":"Pop cap +6","farm":"+12 gold a minute · grass","gold":"+%d gold a minute"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 4 sec · range 4.5","wall":"Blocks ground troops","corner":"Wall corner","gate":"Wall gate","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
+	return {"house":"Pop cap +6","farm":"+12 food a minute · grass · peasants add +6","gold":"+%d gold a minute"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 4 sec · range 4.5","wall":"Blocks ground troops","corner":"Wall corner","gate":"Wall gate","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
 
 func refresh_cards() -> void:
 	var seat = host.view_seat
@@ -331,6 +331,8 @@ func refresh_cards() -> void:
 		var b: Button=item["button"];var proto: String=item["proto"];var spec: Dictionary=item["spec"]
 		var cost = Vector2i(int(spec["gold"]),int(spec["silver"]))
 		if not item["building"]:cost=host.Catalog.sapper_cost(host.game.kingdoms[seat],proto)
+		var food_cost: int = host.Catalog.food_cost(proto)
+		var price_text: String = host._cost(cost.x, cost.y) + (" + %d food" % food_cost if food_cost > 0 else "")
 		var detail = describe_build(proto) if item["building"] else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[spec["building"]]["name"]]
 		if item["building"]:
 			var plot: Vector2i = host.game.footprint(proto, Vector2i.ZERO).size
@@ -341,9 +343,9 @@ func refresh_cards() -> void:
 		elif host.game.exiled[seat]:reason="Kingdom is exiled"
 		elif not item["building"]:reason=host.game.train_reason(seat,proto)
 		elif host.game.gold[seat]<cost.x or host.game.silver[seat]<cost.y:reason="Not enough resources"
-		b.text = "%s   %s\n%s" % [spec["name"], host._cost(cost.x, cost.y), detail if reason.is_empty() else reason]
+		b.text = "%s   %s\n%s" % [spec["name"], price_text, detail if reason.is_empty() else reason]
 		b.disabled = not reason.is_empty()
-		item["price"].text = host._cost(cost.x, cost.y)
+		item["price"].text = price_text
 		item["description"].text = detail if reason.is_empty() else reason
 		item["description"].modulate = Color.WHITE if reason.is_empty() else GOLD
 		item["portrait"].modulate.a = 1.0 if reason.is_empty() else 0.62
@@ -377,7 +379,7 @@ func refresh() -> void:
 	if seat!=last_seat:
 		last_seat=seat
 		if card_box!=null:show_tab(current_tab)
-	var values := [str(g.gold[0]), str(g.silver[0]), str(g.ore[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
+	var values := [str(g.gold[0]), str(g.silver[0]), str(g.food[0]), str(g.ore[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
 	for index in range(resource_values.size()):
 		resource_values[index].text = values[index]
 	var income: int=g.income_total(0);var upkeep: int=g.upkeep_total(0)

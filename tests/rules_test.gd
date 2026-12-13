@@ -30,7 +30,7 @@ func _initialize() -> void:
 	expect(g.build_reason(0,"farm",48,48)!="","Hell build rejected")
 	expect(g.train_reason(0,"sapper")=="Needs Siege Yard","Missing production building explained")
 	expect(g.order(0,"train",{"proto":"militia"})=="","Recruit")
-	expect(g.pop_used(0)==5,"Population includes starter army and recruit")
+	expect(g.pop_used(0)==7,"Population includes starter army, two peasants and the recruit")
 	g.order(0,"stance",{"stance":"siege"})
 	g.order(0,"train",{"proto":"militia"})
 	expect(g.actors.back()["stance"]=="siege","New recruits inherit army order")

@@ -1,0 +1,88 @@
+extends SceneTree
+
+const Sim = preload("res://scripts/match_sim.gd")
+const Rules = preload("res://scripts/catalog.gd")
+
+var checks := 0
+var failed := 0
+
+func expect(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok:
+		failed += 1
+		push_error("FAIL: " + message)
+
+func fresh(survival: bool = true) -> RefCounted:
+	var g = Sim.new()
+	g.setup(3, ["frank", "byzantine", "arab", "ming"], 2, survival)
+	g.human.fill(true)
+	return g
+
+func food_after_minute(g: RefCounted) -> int:
+	var start: int = g.food[0]
+	for i in range(Rules.UPKEEP_EVERY):
+		g.step()
+	return g.food[0] - start
+
+func _initialize() -> void:
+	var g = fresh()
+
+	# --- three resources, starting stocks ---
+	expect(g.food[0] == 150, "Every kingdom starts with 150 food")
+	expect(g.gold[0] == 200 and g.silver[0] == 20, "Gold and silver starting stocks are unchanged")
+
+	# --- peasants exist from the start and are workers ---
+	expect(g._count_actors(0, "peasant") == Rules.START_PEASANTS, "Every kingdom starts with two peasants")
+	expect("worker" in Rules.UNITS["peasant"]["tags"], "The peasant is tagged as a worker")
+	expect(int(Rules.UNITS["peasant"]["damage"]) == 0, "The peasant deals no damage")
+
+	# --- a farm feeds people, it no longer pays gold ---
+	var idle := food_after_minute(g)
+	expect(idle == 0, "No farm and no mine means no food income, got %d" % idle)
+	expect(g.order(0, "build", {"proto": "farm", "x": 9, "y": 8}) == "", "Build a farm")
+	var fed := food_after_minute(g)
+	expect(fed == Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD,
+		"A farm plus two workers yields %d food a minute, got %d" % [Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD, fed])
+	expect(g.income_total(0) > 0 and not g._has_building(0, "gold"), "Farm no longer adds gold income")
+
+	# --- peasants cost food to raise ---
+	g.food[0] = Rules.PEASANT_FOOD
+	expect(g.train_reason(0, "peasant") == "", "A peasant is affordable at exactly its food cost")
+	expect(g.order(0, "train", {"proto": "peasant"}) == "", "Train a peasant")
+	expect(g.food[0] == 0, "Training a peasant spends its food cost")
+	expect(g._count_actors(0, "peasant") == Rules.START_PEASANTS + 1, "The new peasant joins the workforce")
+	expect(g.train_reason(0, "peasant") == "Not enough food", "Training is blocked without food")
+
+	# --- soldiers cost food too ---
+	g.food[0] = Rules.FOOD_SOLDIER
+	expect(g.order(0, "train", {"proto": "militia"}) == "", "Soldiers remain affordable with food")
+	expect(g.food[0] == 0, "Training a soldier spends its food cost")
+	expect(g.train_reason(0, "militia") == "Not enough food", "A soldier is blocked when food runs out")
+
+	# --- workers cannot stand in for soldiers on the Hell ritual ---
+	var legion = fresh(false)
+	for i in range(legion.gates.size()):
+		legion.gates[i]["hp"] = 0.0
+	var placed := 0
+	for actor in legion.actors:
+		if str(actor["proto"]) == "peasant" and int(actor["owner"]) < 3 and placed < 3:
+			actor["x"] = 47.0 + float(placed)
+			actor["y"] = 48.0
+			placed += 1
+		else:
+			actor["x"] = 3.0
+			actor["y"] = 3.0
+	expect(placed == 3, "Three kingdoms each contributed a peasant to the inner ring")
+	for i in range(150):
+		legion.step()
+	expect(not legion.shield_down, "Peasants alone do not drop the shield")
+
+	# --- food survives a save and load ---
+	g.food[0] = 77
+	var loaded = Sim.new()
+	loaded.restore(g.snapshot())
+	expect(loaded.food[0] == 77, "Saving keeps the food stock")
+	expect(loaded._count_actors(0, "peasant") == g._count_actors(0, "peasant"), "Saving keeps the workforce")
+
+	print("ECONOMY_TEST checks=%d failed=%d" % [checks, failed])
+	quit()

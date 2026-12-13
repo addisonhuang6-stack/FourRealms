@@ -29,7 +29,7 @@ func run() -> void:
 	main.game.order(0,"build",{"proto":"barracks","x":7,"y":9});main.hud.refresh_cards()
 	for card in main.hud.cards:
 		if card["proto"]=="spear":expect(not card["button"].disabled,"Recruit button unlocks after building")
-	main.train_unit("spear");expect(main.game.pop_used(0)==5,"UI recruit updates population")
+	main.train_unit("spear");expect(main.game.pop_used(0)==7,"UI recruit updates population")
 	var actor=main.game.actors[0];var holder=main.bodies[actor["id"]]
 	main.select_at(main.world_to_screen(holder.pick_rect().get_center()))
 	expect(main.selected_id!=-1,"Screen-space unit selection")

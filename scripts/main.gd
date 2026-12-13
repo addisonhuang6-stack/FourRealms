@@ -18,6 +18,7 @@ const NAVY_FILE := {
 }
 const COMMON_FILE := {
 	"militia": "common-militia",
+	"peasant": "common-militia",
 	"spear": "common-spear",
 	"archer": "common-archer",
 	"rider": "common-rider",

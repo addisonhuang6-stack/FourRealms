@@ -12,6 +12,7 @@ var win_reason := ""
 var gold: Array[int] = [200, 200, 200, 200]
 var silver: Array[int] = [20, 20, 20, 20]
 var ore: Array[int] = [0, 0, 0, 0]
+var food: Array[int] = [150, 150, 150, 150]
 var fallen: Array[bool] = [false, false, false, false]
 var exiled: Array[bool] = [false, false, false, false]
 var human: Array[bool] = [true, false, false, false]
@@ -104,6 +105,9 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 + side.x * 0.45, origin.y + dir.y * 1.45 + side.y * 0.45, seat)
 		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 - side.x * 0.45, origin.y + dir.y * 1.45 - side.y * 0.45, seat)
 		_spawn_actor(seat, str(signature[kingdoms[seat]]), origin.x + dir.x * 1.05, origin.y + dir.y * 1.05, seat)
+		for worker in range(Catalog.START_PEASANTS):
+			var sway := (float(worker) - 0.5) * 0.7
+			_spawn_actor(seat, "peasant", origin.x - dir.x * 0.7 + side.x * sway, origin.y - dir.y * 0.7 + side.y * sway, seat)
 	say("Hold your keep and win by clearing wave 25." if survival else "Four kingdoms stand. Hell Gate is at the center of the map. Destroy it and the loyal side wins.")
 
 func order(seat: int, kind: String, payload: Dictionary) -> String:
@@ -386,6 +390,8 @@ func train_reason(seat: int, proto: String) -> String:
 	var cost := Catalog.sapper_cost(kingdom, mapped)
 	if gold[seat] < cost.x or silver[seat] < cost.y:
 		return "Not enough resources"
+	if food[seat] < Catalog.food_cost(mapped):
+		return "Not enough food"
 	var spot := _spawn_point(seat, mapped)
 	if spot == Vector2.ZERO:
 		if "navy" in unit["tags"]:
@@ -402,6 +408,7 @@ func _train(seat: int, proto: String) -> String:
 	var spot := _spawn_point(seat, mapped)
 	gold[seat] -= cost.x
 	silver[seat] -= cost.y
+	food[seat] -= Catalog.food_cost(mapped)
 	_spawn_actor(seat, mapped, spot.x, spot.y, seat)
 	return ""
 
@@ -506,6 +513,9 @@ func _ai_seat(seat: int) -> void:
 	if _has_building(seat, "siege") and _count_actors(seat, "sapper") < 2 and silver[seat] >= Catalog.sapper_cost(kingdoms[seat], "sapper").y:
 		_train(seat, "sapper")
 		return
+	if _count_actors(seat, "peasant") < 4 and pop_used(seat) < pop_cap(seat) - 4 and food[seat] >= Catalog.PEASANT_FOOD:
+		if _train(seat, "peasant") == "":
+			return
 	# Preserve four population slots for two silver siege specialists.
 	if _count_actors(seat, "sapper") < 2 and pop_used(seat) >= pop_cap(seat)-4:
 		return
@@ -552,7 +562,7 @@ func _income() -> void:
 			if proto == "keep":
 				gold[seat] += Catalog.KEEP_GOLD_BYZANTINE if kingdom == "byzantine" else Catalog.KEEP_GOLD
 			elif proto == "farm":
-				gold[seat] += Catalog.FARM_GOLD
+				food[seat] += Catalog.FARM_FOOD
 			elif proto == "gold":
 				gold[seat] += Catalog.MINE_GOLD_ARAB if kingdom == "arab" else Catalog.MINE_GOLD
 			elif proto == "market":
@@ -563,6 +573,49 @@ func _income() -> void:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "sig-arab-dhow":
 				gold[seat] += 8
 				break
+		_worker_yield(seat)
+
+func _worker_yield(seat: int) -> void:
+	var free := {}
+	for structure in structures:
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
+			continue
+		if str(structure["proto"]) in ["farm", "gold", "silver"]:
+			free[int(structure["id"])] = Catalog.WORKER_SLOTS
+	for actor in actors:
+		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or str(actor["proto"]) != "peasant":
+			continue
+		var best: Dictionary = {}
+		var best_d := INF
+		var px := float(actor["x"])
+		var py := float(actor["y"])
+		for structure in structures:
+			var id := int(structure["id"])
+			if not free.has(id) or int(free[id]) <= 0:
+				continue
+			var d := Vector2(float(structure["x"]) + 0.5 - px, float(structure["y"]) + 0.5 - py).length()
+			if d < best_d:
+				best_d = d
+				best = structure
+		if best.is_empty():
+			continue
+		free[int(best["id"])] = int(free[int(best["id"])]) - 1
+		match str(best["proto"]):
+			"farm": food[seat] += Catalog.PEASANT_FARM_FOOD
+			"gold": gold[seat] += Catalog.PEASANT_MINE_GOLD
+			"silver": ore[seat] += Catalog.PEASANT_MINE_ORE
+
+func income_food_total(seat: int) -> int:
+	if fallen[seat] or exiled[seat]:
+		return 0
+	var result := 0
+	for structure in structures:
+		if int(structure["owner"]) == seat and float(structure["hp"]) > 0.0 and str(structure["proto"]) == "farm":
+			result += Catalog.FARM_FOOD
+	for actor in actors:
+		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "peasant":
+			result += Catalog.PEASANT_FARM_FOOD
+	return result
 
 func _upkeep() -> void:
 	for seat in range(4):
@@ -948,6 +1001,8 @@ func _shield() -> void:
 		for actor in actors:
 			var owner := int(actor["owner"])
 			if owner < 0 or float(actor["hp"]) <= 0.0 or fallen[owner] or int(actor["aboard"]) != 0:
+				continue
+			if "worker" in Catalog.UNITS[str(actor["proto"])]["tags"]:
 				continue
 			if Catalog.in_inner(float(actor["x"]), float(actor["y"])):
 				holders[owner] = true
@@ -1770,7 +1825,7 @@ func inner_holders() -> Array[int]:
 
 func snapshot() -> Dictionary:
 	var result := {"version":3, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["tick","winner","win_reason","gold","silver","ore","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","next_wave_tick"]:
+	for key in ["tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","next_wave_tick"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 
