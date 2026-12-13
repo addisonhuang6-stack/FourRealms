@@ -37,15 +37,18 @@ func _initialize() -> void:
 	expect(int(Rules.UNITS["peasant"]["damage"]) == 0, "The peasant deals no damage")
 
 	# --- a farm feeds people, it no longer pays gold ---
+	var mouths: int = g.food_upkeep_total(0)
+	expect(mouths == 5, "Two peasants and three starting soldiers eat 5 food a minute")
 	var idle := food_after_minute(g)
-	expect(idle == 0, "No farm and no mine means no food income, got %d" % idle)
+	expect(idle == -mouths, "No farm means food only falls by what people eat, got %d" % idle)
 	expect(g.order(0, "build", {"proto": "farm", "x": 9, "y": 8}) == "", "Build a farm")
+	var harvest: int = Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD
 	var fed := food_after_minute(g)
-	expect(fed == Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD,
-		"A farm plus two workers yields %d food a minute, got %d" % [Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD, fed])
+	expect(fed == harvest - mouths,
+		"A farm plus two workers yields %d food, minus %d eaten, got %d" % [harvest, mouths, fed])
 	# --- the preview on screen must be the payout the farm really makes ---
 	expect(g.income_total(0) == Rules.KEEP_GOLD, "Farm adds no gold to the treasury preview, got %d" % g.income_total(0))
-	expect(g.income_food_total(0) == fed, "Food preview equals the food actually paid, %d vs %d" % [g.income_food_total(0), fed])
+	expect(g.income_food_total(0) == harvest, "Food preview is the farm harvest, %d vs %d" % [g.income_food_total(0), harvest])
 	expect(g.order(0, "build", {"proto": "silver", "x": 9, "y": 7}) == "", "Build a silver mine")
 	var ore_preview: int = g.income_ore_total(0)
 	var ore_start: int = g.ore[0]
@@ -56,11 +59,12 @@ func _initialize() -> void:
 	# --- peasants cost food to raise ---
 	g.food[0] = Rules.PEASANT_FOOD
 	expect(g.train_reason(0, "peasant") == "", "A peasant is affordable at exactly its food cost")
+	var farm_food: int = g.income_food_total(0)
 	expect(g.order(0, "train", {"proto": "peasant"}) == "", "Train a peasant")
 	expect(g.food[0] == 0, "Training a peasant spends its food cost")
 	expect(g._count_actors(0, "peasant") == Rules.START_PEASANTS + 1, "The new peasant joins the workforce")
-	expect(g.income_food_total(0) == fed,
-		"A peasant with no free slot adds nothing to the preview, still %d" % fed)
+	expect(g.income_food_total(0) == farm_food,
+		"An extra peasant does not raise farm food once the farm's two slots are spoken for, still %d" % farm_food)
 	expect(g.train_reason(0, "peasant") == "Not enough food", "Training is blocked without food")
 
 	# --- soldiers cost food too ---
@@ -86,6 +90,25 @@ func _initialize() -> void:
 	for i in range(150):
 		legion.step()
 	expect(not legion.shield_down, "Peasants alone do not drop the shield")
+
+	# --- peasants do not march ---
+	g.order(0, "stance", {"stance": "siege"})
+	var peasant_marched := false
+	for actor in g.actors:
+		if str(actor["proto"]) == "peasant" and int(actor["owner"]) == 0 and str(actor["stance"]) == "siege":
+			peasant_marched = true
+	expect(not peasant_marched, "Peasants ignore an army march order")
+
+	# --- computer replaces a lost peasant before it builds ---
+	var bot = fresh()
+	bot.human[1] = false
+	for actor in bot.actors:
+		if str(actor["proto"]) == "peasant" and int(actor["owner"]) == 1:
+			actor["hp"] = 0.0
+	bot.food[1] = Rules.PEASANT_FOOD
+	bot.gold[1] = 200
+	bot._ai_seat(1)
+	expect(bot._count_actors(1, "peasant") == 1, "A kingdom with no peasants trains one before it spends on buildings")
 
 	# --- food survives a save and load ---
 	g.food[0] = 77

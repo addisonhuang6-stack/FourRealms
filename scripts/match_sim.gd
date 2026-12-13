@@ -158,6 +158,16 @@ func pop_cap(seat: int) -> int:
 			cap += int(Catalog.BUILDINGS[structure["proto"]]["pop"])
 	return cap
 
+func _is_worker(actor: Dictionary) -> bool:
+	return Catalog.has_tag(str(actor["proto"]), "worker")
+
+func food_upkeep_total(seat: int) -> int:
+	var mouths := 0
+	for actor in actors:
+		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
+			mouths += Catalog.FOOD_MOUTH
+	return mouths
+
 func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if fallen[seat]:
 		return "That kingdom has already fallen"
@@ -189,6 +199,8 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 			default_stance[seat] = stance
 		for actor in actors:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and (ids.is_empty() or int(actor["id"]) in ids):
+				if _is_worker(actor):
+					continue
 				actor["stance"] = stance
 				actor.erase("tactical_path")
 				actor.erase("tactical_target")
@@ -482,8 +494,11 @@ func _ai_seat(seat: int) -> void:
 			built += 1
 	if ai_rally:
 		for actor in actors:
-			if int(actor["owner"]) == seat:
+			if int(actor["owner"]) == seat and not _is_worker(actor):
 				actor["stance"] = "siege"
+	if _count_actors(seat, "peasant") == 0 and food[seat] >= Catalog.PEASANT_FOOD:
+		if _train(seat, "peasant") == "":
+			return
 	if built < 12:
 		var plan: Array[String] = []
 		if not _has_building(seat, "house"):
@@ -653,6 +668,11 @@ func _upkeep() -> void:
 			actor["hp"] = 0.0
 			say("A %s %s deserts for lack of pay" % [Catalog.SEAT_NAME[seat], Catalog.UNITS[actor["proto"]]["name"]])
 		gold[seat] -= payroll
+		var mouths := food_upkeep_total(seat)
+		if mouths <= food[seat]:
+			food[seat] -= mouths
+		else:
+			food[seat] = 0
 
 func _caravans() -> void:
 	if tick % Catalog.CARAVAN_EVERY == 0:
@@ -1502,6 +1522,8 @@ func _spawn_point(seat: int, proto: String) -> Vector2:
 	var direction := (Vector2(Catalog.CENTER, Catalog.CENTER) - origin).normalized()
 	var lateral := Vector2(-direction.y, direction.x)
 	var slot := float((actors.size() % 5) - 2) * 0.24
+	if Catalog.has_tag(proto, "worker"):
+		return origin - direction * 1.15 + lateral * slot
 	return origin + direction * 1.25 + lateral * slot
 
 func _spawn_hell(proto: String, lane: int, count: int) -> void:
@@ -1513,7 +1535,7 @@ func _spawn_actor(owner: int, proto: String, x: float, y: float, lane: int) -> v
 	actors.append({
 		"kind": "actor", "id": _fresh_id(), "owner": owner, "proto": proto,
 		"hp": float(Catalog.UNITS[proto]["hp"]), "x": x, "y": y,
-		"stance": default_stance[owner] if owner >= 0 else "siege", "cooldown": 0, "waypoint": 0, "lane": lane,
+		"stance": "defend" if owner >= 0 and Catalog.has_tag(proto, "worker") else (default_stance[owner] if owner >= 0 else "siege"), "cooldown": 0, "waypoint": 0, "lane": lane,
 		"aboard": 0, "burn": 0, "dash": 0,
 	})
 
@@ -1838,7 +1860,7 @@ func inner_holders() -> Array[int]:
 	if not breached: return result
 	for actor in actors:
 		var owner := int(actor["owner"])
-		if owner >= 0 and not fallen[owner] and float(actor["hp"]) > 0 and int(actor["aboard"]) == 0 and Catalog.in_inner(float(actor["x"]),float(actor["y"])) and owner not in result: result.append(owner)
+		if owner >= 0 and not fallen[owner] and float(actor["hp"]) > 0 and int(actor["aboard"]) == 0 and not _is_worker(actor) and Catalog.in_inner(float(actor["x"]),float(actor["y"])) and owner not in result: result.append(owner)
 	return result
 
 func snapshot() -> Dictionary:

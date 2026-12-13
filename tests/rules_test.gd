@@ -17,7 +17,7 @@ func fresh() -> RefCounted:
 func _initialize() -> void:
 	var g=fresh()
 	expect(g._keep(3)["hp"]==2970,"Ming keep starts at 2200 × 1.35")
-	expect(g.gold[0]==200 and g.silver[0]==20,"Starting resources")
+	expect(g.gold[0]==200 and g.silver[0]==20 and g.food[0]==150,"Starting gold, silver and food")
 	expect(C.move_factor("pass","rider")==0 and C.move_factor("river","sapper")==0,"Terrain restrictions")
 	var before: Dictionary=g.snapshot()
 	expect(g.build_reason(0,"farm",9,8)=="","Legal preview")

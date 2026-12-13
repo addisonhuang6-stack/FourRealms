@@ -43,7 +43,7 @@ var target_picker: OptionButton
 var secret_buttons: Dictionary = {}
 var refresh_accum = 0.0
 var current_tab = "civil"
-var status_text = "Build income first, then raise more defenders."
+var status_text = "Place a farm so your peasants can grow food, then raise more defenders."
 var status_until = 0.0
 var build_preview := ""
 var last_tick = -1
@@ -323,7 +323,7 @@ func card_icon(proto: String, is_building: bool) -> Texture2D:
 	return icon_cache.get(key) as Texture2D
 
 func describe_build(proto: String) -> String:
-	return {"house":"Pop cap +6","farm":"+12 food a minute · grass · peasants add +6","gold":"+%d gold a minute"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 4 sec · range 4.5","wall":"Blocks ground troops","corner":"Wall corner","gate":"Wall gate","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
+	return {"house":"Pop cap +6","farm":"+12 food a minute, +6 per peasant · grass","gold":"+%d gold a minute, +6 per peasant"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute, +2 per peasant · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 4 sec · range 4.5","wall":"Blocks ground troops","corner":"Wall corner","gate":"Wall gate","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
 
 func refresh_cards() -> void:
 	var seat = host.view_seat
@@ -331,7 +331,7 @@ func refresh_cards() -> void:
 		var b: Button=item["button"];var proto: String=item["proto"];var spec: Dictionary=item["spec"]
 		var cost = Vector2i(int(spec["gold"]),int(spec["silver"]))
 		if not item["building"]:cost=host.Catalog.sapper_cost(host.game.kingdoms[seat],proto)
-		var food_cost: int = host.Catalog.food_cost(proto)
+		var food_cost: int = 0 if item["building"] else host.Catalog.food_cost(proto)
 		var price_text: String = host._cost(cost.x, cost.y)
 		if food_cost > 0:
 			var price_parts: PackedStringArray = []
@@ -341,7 +341,7 @@ func refresh_cards() -> void:
 				price_parts.append("%d silver" % cost.y)
 			price_parts.append("%d food" % food_cost)
 			price_text = " ".join(price_parts)
-		var detail = describe_build(proto) if item["building"] else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[spec["building"]]["name"]]
+		var detail = describe_build(proto) if item["building"] else ("Works farms and mines · does not fight" if proto == "peasant" else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[spec["building"]]["name"]])
 		if item["building"]:
 			var plot: Vector2i = host.game.footprint(proto, Vector2i.ZERO).size
 			detail = "%d×%d tiles · %s" % [plot.x, plot.y, detail]
@@ -395,8 +395,10 @@ func refresh() -> void:
 	var ore_cargo := ""
 	if int(g.ore[0]) > 0:
 		ore_cargo = " · %d ore waiting for a cart" % int(g.ore[0])
-	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food +%d  ·  ore +%d cargo%s    ·  settles in %d sec" % [
-		income - upkeep, upkeep, g.income_food_total(0), g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
+	var food_in: int = g.income_food_total(0)
+	var food_eat: int = g.food_upkeep_total(0)
+	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d (eat −%d)  ·  ore +%d cargo%s    ·  settles in %d sec" % [
+		income - upkeep, upkeep, food_in - food_eat, food_eat, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
 	economy_label.modulate=RED if income<upkeep else Color.WHITE
 	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="Doom  %02d:%02d"%[left/60,left%60]
 	if g.survival:
@@ -423,7 +425,7 @@ func refresh() -> void:
 	elif g.traitor == 0:
 		objective_label.text = "Secret role: traitor\nFell two kingdoms, or last until the doom clock ends."
 	elif not g._has_building(0, "farm") and not g._has_building(0, "gold"):
-		objective_label.text = "Build income\nOn Town, choose a farm and place it on a green tile by the keep."
+		objective_label.text = "Grow food\nOn Town, place a farm on a green tile. Your two peasants will work it."
 	elif not g._has_building(0, "siege"):
 		if g.silver[0] >= 30:
 			objective_label.text = "Build a siege yard\nOn Forts, place it beside your own city."
@@ -513,7 +515,7 @@ func refresh_survival(g: RefCounted) -> void:
 	elif g.wave == host.Catalog.WAVE_COUNT:
 		objective_label.text = "Last wave\nHold the keep and clear the remaining enemies."
 	elif not g._has_building(0, "farm") and not g._has_building(0, "gold"):
-		objective_label.text = "Build income first\nOn Town, place a farm on a green tile by the keep."
+		objective_label.text = "Grow food first\nOn Town, place a farm on a green tile. Peasants work it."
 	else:
 		objective_label.text = "Hold your keep\nRecruit defenders toward the enemy."
 	wave_label.text = "Next wave in %d sec" % wait if g.wave < host.Catalog.WAVE_COUNT else "Last wave · %d enemies left" % incoming
@@ -532,7 +534,7 @@ func clear_overlay() -> void:
 func show_start() -> void:
 	clear_overlay();overlay_box.add_child(label("Four Realms: Hell Gate",30,GOLD))
 	overlay_box.add_child(wrapped_label("Hold the keep and clear 25 waves within 20 minutes.",19))
-	overlay_box.add_child(wrapped_label("Build income, then recruit defenders. Later waves are stronger. The Tidelord leads the last wave. Clear the field to win.",16,MUTED))
+	overlay_box.add_child(wrapped_label("Place a farm, let peasants grow food, then recruit defenders. Food is spent on every peasant and every soldier. Later waves are stronger. The Tidelord leads the last wave. Clear the field to win.",16,MUTED))
 	var kingdom = OptionButton.new()
 	for id in ["frank","byzantine","arab","persian","sengoku","ming"]:kingdom.add_item(host.Catalog.KINGDOM_NAME[id])
 	overlay_box.add_child(label("Your kingdom",13,GOLD));overlay_box.add_child(kingdom)

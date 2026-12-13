@@ -36,6 +36,7 @@ const PEASANT_FARM_FOOD := 6
 const PEASANT_MINE_GOLD := 6
 const PEASANT_MINE_ORE := 2
 const START_PEASANTS := 2
+const FOOD_MOUTH := 1
 const HELL_GATE_HP := 1800
 const HELL_KEEP_HP := 5000
 const MING_WALL_HP := 1.35
