@@ -5,8 +5,12 @@ Anything marked **open** still needs the producer's decision.
 
 ## 1. Resources
 
-Three basic resources: **Gold**, **Silver**, **Food**. Ore stays as an internal step that
-silver mines produce and carts convert into silver.
+**Gold, Silver and Food are the three primary resource counters.** They are the only
+numbers in the top bar that a player is meant to manage.
+
+- **Population** is capacity, not a resource. It shows as `used / cap`.
+- **Ore** is internal cargo. A silver mine produces it and a cart converts it into silver.
+  It appears in the income line as a mining detail, never as a fourth counter.
 
 | Resource | Where it comes from | What it pays for |
 |---|---|---|
@@ -37,7 +41,10 @@ Peasants are workers, not soldiers. They are tagged `worker`.
 - Each farm, gold mine and silver mine has **2 worker slots**.
 - A peasant takes the nearest own resource building that still has a free slot.
 - A peasant with no free slot produces nothing.
-- Assignment is recomputed every income tick, so it needs no save data.
+- Assignment is recomputed on demand, so it needs no save data.
+- **One function decides the work:** `worker_slots(seat)`. The payout and every income
+  preview both call it, so the number on screen is the number the farm actually pays.
+  A peasant with no free slot adds nothing to either.
 
 **Open:** whether assignment should require the peasant to physically stand at the
 building. v1 ignores distance, which is easy to reason about but lets a peasant work from
@@ -101,6 +108,14 @@ Two problems the numbers expose, both **open**:
 
 ## 10. Tests
 
-`tests/economy_test.gd`, 21 checks: starting stocks, starting peasants, worker yields,
+`tests/economy_test.gd`, 25 checks: starting stocks, starting peasants, worker yields,
 farm switching from gold to food, peasant and soldier food costs, blocked recruitment,
-peasants excluded from the shield ritual, and food surviving a save and load.
+peasants excluded from the shield ritual, and food surviving a save and load. The three
+that guard this agreement:
+
+- the food preview equals the food a farm actually paid
+- the ore preview equals the ore a mine actually produced
+- a peasant with no free slot changes neither number
+
+Whole project, Godot 4.7.2, isolated copy: rules 44, survival 37, UI 37, economy 25, all
+zero failures; headless startup `SIJING ready actors=20 structures=9`.

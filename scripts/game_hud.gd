@@ -131,7 +131,7 @@ func build_right() -> void:
 	var ledger := GridContainer.new()
 	ledger.columns = 4
 	box.add_child(ledger)
-	for entry in [["Gold", GOLD], ["Silver", Color("c5d3dc")], ["Food", Color("9ed36a")], ["Ore", Color("c7ae95")], ["Pop", TEAL]]:
+	for entry in [["Gold", GOLD], ["Silver", Color("c5d3dc")], ["Food", Color("9ed36a")], ["Pop", TEAL]]:
 		var cell := VBoxContainer.new()
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cell.add_theme_constant_override("separation", 1)
@@ -332,7 +332,15 @@ func refresh_cards() -> void:
 		var cost = Vector2i(int(spec["gold"]),int(spec["silver"]))
 		if not item["building"]:cost=host.Catalog.sapper_cost(host.game.kingdoms[seat],proto)
 		var food_cost: int = host.Catalog.food_cost(proto)
-		var price_text: String = host._cost(cost.x, cost.y) + (" + %d food" % food_cost if food_cost > 0 else "")
+		var price_text: String = host._cost(cost.x, cost.y)
+		if food_cost > 0:
+			var price_parts: PackedStringArray = []
+			if cost.x > 0:
+				price_parts.append("%d gold" % cost.x)
+			if cost.y > 0:
+				price_parts.append("%d silver" % cost.y)
+			price_parts.append("%d food" % food_cost)
+			price_text = " ".join(price_parts)
 		var detail = describe_build(proto) if item["building"] else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[spec["building"]]["name"]]
 		if item["building"]:
 			var plot: Vector2i = host.game.footprint(proto, Vector2i.ZERO).size
@@ -379,11 +387,16 @@ func refresh() -> void:
 	if seat!=last_seat:
 		last_seat=seat
 		if card_box!=null:show_tab(current_tab)
-	var values := [str(g.gold[0]), str(g.silver[0]), str(g.food[0]), str(g.ore[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
+	var values := [str(g.gold[0]), str(g.silver[0]), str(g.food[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
 	for index in range(resource_values.size()):
 		resource_values[index].text = values[index]
-	var income: int=g.income_total(0);var upkeep: int=g.upkeep_total(0)
-	economy_label.text="Treasury · income +%d / upkeep −%d / net %+d gold a minute    ·    settles in %d sec"%[income,upkeep,income-upkeep,60-int(g.tick)%60]
+	var income: int = g.income_total(0)
+	var upkeep: int = g.upkeep_total(0)
+	var ore_cargo := ""
+	if int(g.ore[0]) > 0:
+		ore_cargo = " · %d ore waiting for a cart" % int(g.ore[0])
+	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food +%d  ·  ore +%d cargo%s    ·  settles in %d sec" % [
+		income - upkeep, upkeep, g.income_food_total(0), g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
 	economy_label.modulate=RED if income<upkeep else Color.WHITE
 	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="Doom  %02d:%02d"%[left/60,left%60]
 	if g.survival:

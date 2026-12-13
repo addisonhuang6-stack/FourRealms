@@ -550,71 +550,86 @@ func _count_proto(seat: int, proto: String) -> int:
 			count += 1
 	return count
 
-func _income() -> void:
-	for seat in range(4):
-		if fallen[seat] or exiled[seat]:
-			continue
-		var kingdom := kingdoms[seat]
-		for structure in structures:
-			if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
-				continue
-			var proto := str(structure["proto"])
-			if proto == "keep":
-				gold[seat] += Catalog.KEEP_GOLD_BYZANTINE if kingdom == "byzantine" else Catalog.KEEP_GOLD
-			elif proto == "farm":
-				food[seat] += Catalog.FARM_FOOD
-			elif proto == "gold":
-				gold[seat] += Catalog.MINE_GOLD_ARAB if kingdom == "arab" else Catalog.MINE_GOLD
-			elif proto == "market":
-				gold[seat] += Catalog.MARKET_GOLD
-			elif proto == "silver":
-				ore[seat] += Catalog.MINE_ORE
-		for actor in actors:
-			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "sig-arab-dhow":
-				gold[seat] += 8
-				break
-		_worker_yield(seat)
-
-func _worker_yield(seat: int) -> void:
+func worker_slots(seat: int) -> Dictionary:
+	# The single source of truth for who works where. Payout and every preview
+	# call this, so the number on screen is the number the farm actually pays.
 	var free := {}
 	for structure in structures:
 		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
 			continue
-		if str(structure["proto"]) in ["farm", "gold", "silver"]:
+		var proto := str(structure["proto"])
+		if proto == "farm" or proto == "gold" or proto == "silver":
 			free[int(structure["id"])] = Catalog.WORKER_SLOTS
+	var assigned := {}
 	for actor in actors:
 		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or str(actor["proto"]) != "peasant":
 			continue
-		var best: Dictionary = {}
-		var best_d := INF
 		var px := float(actor["x"])
 		var py := float(actor["y"])
+		var best := -1
+		var best_d := INF
 		for structure in structures:
 			var id := int(structure["id"])
-			if not free.has(id) or int(free[id]) <= 0:
+			if int(free.get(id, 0)) <= 0:
 				continue
 			var d := Vector2(float(structure["x"]) + 0.5 - px, float(structure["y"]) + 0.5 - py).length()
 			if d < best_d:
 				best_d = d
-				best = structure
-		if best.is_empty():
+				best = id
+		if best < 0:
 			continue
-		free[int(best["id"])] = int(free[int(best["id"])]) - 1
-		match str(best["proto"]):
-			"farm": food[seat] += Catalog.PEASANT_FARM_FOOD
-			"gold": gold[seat] += Catalog.PEASANT_MINE_GOLD
-			"silver": ore[seat] += Catalog.PEASANT_MINE_ORE
+		free[best] = int(free[best]) - 1
+		assigned[best] = int(assigned.get(best, 0)) + 1
+	return assigned
+
+func _gold_base(seat: int) -> int:
+	return Catalog.MINE_GOLD_ARAB if kingdoms[seat] == "arab" else Catalog.MINE_GOLD
+
+func _income() -> void:
+	for seat in range(4):
+		if fallen[seat] or exiled[seat]:
+			continue
+		var crew := worker_slots(seat)
+		for structure in structures:
+			if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
+				continue
+			var proto := str(structure["proto"])
+			var workers := int(crew.get(int(structure["id"]), 0))
+			if proto == "keep":
+				gold[seat] += Catalog.KEEP_GOLD_BYZANTINE if kingdoms[seat] == "byzantine" else Catalog.KEEP_GOLD
+			elif proto == "farm":
+				food[seat] += Catalog.FARM_FOOD + workers * Catalog.PEASANT_FARM_FOOD
+			elif proto == "gold":
+				gold[seat] += _gold_base(seat) + workers * Catalog.PEASANT_MINE_GOLD
+			elif proto == "market":
+				gold[seat] += Catalog.MARKET_GOLD
+			elif proto == "silver":
+				ore[seat] += Catalog.MINE_ORE + workers * Catalog.PEASANT_MINE_ORE
+		for actor in actors:
+			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "sig-arab-dhow":
+				gold[seat] += 8
+				break
 
 func income_food_total(seat: int) -> int:
 	if fallen[seat] or exiled[seat]:
 		return 0
 	var result := 0
+	var crew := worker_slots(seat)
 	for structure in structures:
-		if int(structure["owner"]) == seat and float(structure["hp"]) > 0.0 and str(structure["proto"]) == "farm":
-			result += Catalog.FARM_FOOD
-	for actor in actors:
-		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "peasant":
-			result += Catalog.PEASANT_FARM_FOOD
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != "farm":
+			continue
+		result += Catalog.FARM_FOOD + int(crew.get(int(structure["id"]), 0)) * Catalog.PEASANT_FARM_FOOD
+	return result
+
+func income_ore_total(seat: int) -> int:
+	if fallen[seat] or exiled[seat]:
+		return 0
+	var result := 0
+	var crew := worker_slots(seat)
+	for structure in structures:
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != "silver":
+			continue
+		result += Catalog.MINE_ORE + int(crew.get(int(structure["id"]), 0)) * Catalog.PEASANT_MINE_ORE
 	return result
 
 func _upkeep() -> void:
@@ -1794,17 +1809,20 @@ func upkeep_total(seat: int) -> int:
 	return result
 
 func income_total(seat: int) -> int:
+	if fallen[seat] or exiled[seat]:
+		return 0
 	var result := 0
+	var crew := worker_slots(seat)
 	for structure in structures:
 		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0: continue
+		var workers := int(crew.get(int(structure["id"]), 0))
 		match str(structure["proto"]):
-			"keep": result += 40 if kingdoms[seat] == "byzantine" else 30
-			"farm": result += 12
-			"gold": result += 22 if kingdoms[seat] == "arab" else 18
-			"market": result += 8
+			"keep": result += Catalog.KEEP_GOLD_BYZANTINE if kingdoms[seat] == "byzantine" else Catalog.KEEP_GOLD
+			"gold": result += _gold_base(seat) + workers * Catalog.PEASANT_MINE_GOLD
+			"market": result += Catalog.MARKET_GOLD
 	for actor in actors:
 		if int(actor["owner"]) == seat and str(actor["proto"]) == "sig-arab-dhow" and float(actor["hp"]) > 0: result += 8
-	return 0 if fallen[seat] or exiled[seat] else result
+	return result
 
 func _count_actors(seat: int, proto: String) -> int:
 	var result := 0

@@ -43,7 +43,15 @@ func _initialize() -> void:
 	var fed := food_after_minute(g)
 	expect(fed == Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD,
 		"A farm plus two workers yields %d food a minute, got %d" % [Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD, fed])
-	expect(g.income_total(0) > 0 and not g._has_building(0, "gold"), "Farm no longer adds gold income")
+	# --- the preview on screen must be the payout the farm really makes ---
+	expect(g.income_total(0) == Rules.KEEP_GOLD, "Farm adds no gold to the treasury preview, got %d" % g.income_total(0))
+	expect(g.income_food_total(0) == fed, "Food preview equals the food actually paid, %d vs %d" % [g.income_food_total(0), fed])
+	expect(g.order(0, "build", {"proto": "silver", "x": 9, "y": 7}) == "", "Build a silver mine")
+	var ore_preview: int = g.income_ore_total(0)
+	var ore_start: int = g.ore[0]
+	for i in range(Rules.UPKEEP_EVERY):
+		g.step()
+	expect(g.ore[0] - ore_start == ore_preview, "Ore preview equals the ore actually mined, %d vs %d" % [ore_preview, g.ore[0] - ore_start])
 
 	# --- peasants cost food to raise ---
 	g.food[0] = Rules.PEASANT_FOOD
@@ -51,6 +59,8 @@ func _initialize() -> void:
 	expect(g.order(0, "train", {"proto": "peasant"}) == "", "Train a peasant")
 	expect(g.food[0] == 0, "Training a peasant spends its food cost")
 	expect(g._count_actors(0, "peasant") == Rules.START_PEASANTS + 1, "The new peasant joins the workforce")
+	expect(g.income_food_total(0) == fed,
+		"A peasant with no free slot adds nothing to the preview, still %d" % fed)
 	expect(g.train_reason(0, "peasant") == "Not enough food", "Training is blocked without food")
 
 	# --- soldiers cost food too ---
