@@ -53,6 +53,11 @@ func run() -> void:
 	expect(main.game.idle_peasants(0) == 1, "The third peasant has no free slot")
 	expect(main.hud.economy_label.text.contains("idle"), "The income line says a peasant is idle")
 
+	# --- an empty granary is called out ---
+	main.game.food[0] = 0
+	main.hud.refresh()
+	expect(main.hud.economy_label.text.contains("leaves each minute"), "The income line warns that a unit leaves when food runs out")
+
 	# --- prices read as food, never as Free plus food ---
 	main.hud.show_tab("army")
 	var peasant_text := ""

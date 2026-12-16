@@ -62,7 +62,13 @@ A farm with two peasants therefore grows **24 food a minute**. Farms no longer p
 | Every soldier | 10 | 1 |
 | Hell units | 0 | 0 |
 
-Gold and silver costs of every unit are unchanged. Food is added on top. A shortage reports `Not enough food`. If the table cannot feed everyone this minute, food falls to 0 and nobody deserts for hunger.
+Gold and silver costs of every unit are unchanged. Food is added on top. A shortage reports `Not enough food`.
+
+**An empty granary costs one unit a minute.** If the store cannot feed everyone this
+minute, food falls to 0 and one unit leaves: soldiers first, most expensive first,
+peasants last. The income line says so while it is happening. The loss is one unit per
+minute no matter how many went unfed, so a player has time to build a farm before the
+army melts away.
 
 ## 6. Population
 
@@ -84,12 +90,14 @@ Wave timing, wave strength, damage, reach, map, terrain, victory and defeat, the
 
 ## 9. Tests
 
-`tests/economy_test.gd`, 34 checks: starting stocks, starting peasants, worker yields, food upkeep, farm food instead of gold, peasant and soldier food costs, blocked recruitment, peasants excluded from the shield ritual, peasants ignoring a march order, food surviving a save and load, and the computer not building siege gear in the defence while still building it in the siege mode.
+`tests/economy_test.gd`, 37 checks: starting stocks, starting peasants, worker yields, food upkeep, farm food instead of gold, peasant and soldier food costs, blocked recruitment, peasants excluded from the shield ritual, peasants ignoring a march order, food surviving a save and load, an empty granary costing
+one soldier a minute while peasants stay, a working farm feeding everyone, and the
+computer not building siege gear in the defence while still building it in the siege mode.
 
 `tests/economy_hud_test.gd`, 17 checks on the real scene: Gold, Silver, Food and count
 `used / cap`; the income line reporting food in, eaten and idle peasants; the income
 line turning red while food falls; and the recruit cards reading `25 food` and
 `15 gold 10 food` rather than `Free + 25 food`.
 
-Whole project, Godot 4.7.2: rules 44, survival 37, UI 37, economy 34, economy HUD 17,
+Whole project, Godot 4.7.2: rules 44, survival 37, UI 37, economy 37, economy HUD 18,
 zero failures. Headless startup prints `SIJING ready actors=20 structures=9`.

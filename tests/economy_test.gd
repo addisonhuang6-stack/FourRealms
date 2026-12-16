@@ -117,6 +117,29 @@ func _initialize() -> void:
 	expect(loaded.food[0] == 77, "Saving keeps the food stock")
 	expect(loaded._count_actors(0, "peasant") == g._count_actors(0, "peasant"), "Saving keeps the workforce")
 
+	# --- an empty granary costs one unit a minute, soldiers before peasants ---
+	var hungry = fresh(false)
+	hungry.food[0] = 0
+	var soldiers_before := 0
+	for a in hungry.actors:
+		if int(a["owner"]) == 0 and float(a["hp"]) > 0 and not hungry._is_worker(a):
+			soldiers_before += 1
+	for i in range(Rules.UPKEEP_EVERY):
+		hungry.step()
+	var soldiers_after := 0
+	for a in hungry.actors:
+		if int(a["owner"]) == 0 and float(a["hp"]) > 0 and not hungry._is_worker(a):
+			soldiers_after += 1
+	expect(soldiers_after == soldiers_before - 1, "One soldier leaves for lack of food, %d -> %d" % [soldiers_before, soldiers_after])
+	expect(hungry._count_actors(0, "peasant") == Rules.START_PEASANTS, "The peasants stay while soldiers still remain")
+
+	var fed_ok = fresh(false)
+	fed_ok.food[0] = 1
+	fed_ok.order(0, "build", {"proto": "farm", "x": 9, "y": 8})
+	for i in range(Rules.UPKEEP_EVERY):
+		fed_ok.step()
+	expect(fed_ok.food[0] > 0 and fed_ok._count_actors(0, "peasant") == Rules.START_PEASANTS, "A working farm feeds everyone, nobody leaves")
+
 	# --- the computer stops wasting gold on siege gear during the defence ---
 	var defence = fresh(true)
 	defence.human.fill(false)

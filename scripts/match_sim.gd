@@ -680,6 +680,30 @@ func _upkeep() -> void:
 			food[seat] -= mouths
 		else:
 			food[seat] = 0
+			_starve(seat)
+
+func _starve(seat: int) -> void:
+	# An empty granary costs one unit a minute. Soldiers leave before peasants.
+	var unlucky: Array = []
+	for actor in actors:
+		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
+			unlucky.append(actor)
+	if unlucky.is_empty():
+		return
+	unlucky.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var aworker := 1 if _is_worker(a) else 0
+		var bworker := 1 if _is_worker(b) else 0
+		if aworker != bworker:
+			return aworker < bworker
+		var asilver := int(Catalog.UNITS[a["proto"]]["silver"])
+		var bsilver := int(Catalog.UNITS[b["proto"]]["silver"])
+		if asilver != bsilver:
+			return asilver > bsilver
+		return int(Catalog.UNITS[a["proto"]]["upkeep"]) > int(Catalog.UNITS[b["proto"]]["upkeep"])
+	)
+	var leaving: Dictionary = unlucky[0]
+	leaving["hp"] = 0.0
+	say("A %s %s leaves for lack of food" % [Catalog.SEAT_NAME[seat], Catalog.UNITS[leaving["proto"]]["name"]])
 
 func _caravans() -> void:
 	if tick % Catalog.CARAVAN_EVERY == 0:

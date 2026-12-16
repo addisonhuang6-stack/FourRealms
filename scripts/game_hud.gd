@@ -404,7 +404,7 @@ func refresh() -> void:
 		idle_note = "  ·  %d idle peasant%s, no free farm or mine" % [idle, "" if idle == 1 else "s"]
 	var hunger := ""
 	if int(g.food[0]) == 0 and food_eat > 0:
-		hunger = "  ·  no food, %d mouths unfed" % food_eat
+		hunger = "  ·  no food, %d unfed, a unit leaves each minute" % food_eat
 	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d net (eat −%d)%s%s  ·  ore +%d cargo%s    ·  settles in %d sec" % [
 		income - upkeep, upkeep, food_net, food_eat, idle_note, hunger, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
 	economy_label.modulate = RED if (income < upkeep or food_net < 0) else Color.WHITE
