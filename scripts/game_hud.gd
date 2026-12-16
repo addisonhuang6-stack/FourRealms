@@ -402,9 +402,13 @@ func refresh() -> void:
 	var idle_note := ""
 	if idle > 0:
 		idle_note = "  ·  %d idle peasant%s, no free farm or mine" % [idle, "" if idle == 1 else "s"]
+	# The income lands before the meal is charged, so forecast the shortfall
+	# after that harvest instead of only looking at the store right now.
+	var food_after: int = int(g.food[0]) + food_in - food_eat
+	var unfed: int = maxi(0, -food_after)
 	var hunger := ""
-	if int(g.food[0]) == 0 and food_eat > 0:
-		hunger = "  ·  no food, %d unfed, a unit leaves each minute" % food_eat
+	if unfed > 0:
+		hunger = "  ·  no food, %d unfed, a unit leaves each minute" % unfed
 	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d net (eat −%d)%s%s  ·  ore +%d cargo%s    ·  settles in %d sec" % [
 		income - upkeep, upkeep, food_net, food_eat, idle_note, hunger, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
 	economy_label.modulate = RED if (income < upkeep or food_net < 0) else Color.WHITE

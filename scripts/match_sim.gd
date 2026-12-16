@@ -660,13 +660,7 @@ func _upkeep() -> void:
 		for actor in actors:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
 				owned.append(actor)
-		owned.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			var asilver := int(Catalog.UNITS[a["proto"]]["silver"])
-			var bsilver := int(Catalog.UNITS[b["proto"]]["silver"])
-			if asilver != bsilver:
-				return asilver > bsilver
-			return int(Catalog.UNITS[a["proto"]]["upkeep"]) > int(Catalog.UNITS[b["proto"]]["upkeep"])
-		)
+		owned.sort_custom(_desert_order)
 		var payroll := upkeep_total(seat)
 		for actor in owned:
 			if payroll <= gold[seat]:
@@ -682,6 +676,23 @@ func _upkeep() -> void:
 			food[seat] = 0
 			_starve(seat)
 
+func _desert_order(a: Dictionary, b: Dictionary) -> bool:
+	# Who goes first when there is not enough money or food. The same order is
+	# used for both: the most expensive soldier first, peasants never before
+	# they have to. A higher silver price goes first, then a higher gold
+	# upkeep, then a higher gold price so cheap and costly infantry never tie.
+	var aworker := 1 if _is_worker(a) else 0
+	var bworker := 1 if _is_worker(b) else 0
+	if aworker != bworker:
+		return aworker < bworker
+	var aspec: Dictionary = Catalog.UNITS[a["proto"]]
+	var bspec: Dictionary = Catalog.UNITS[b["proto"]]
+	if int(aspec["silver"]) != int(bspec["silver"]):
+		return int(aspec["silver"]) > int(bspec["silver"])
+	if int(aspec["upkeep"]) != int(bspec["upkeep"]):
+		return int(aspec["upkeep"]) > int(bspec["upkeep"])
+	return int(aspec["gold"]) > int(bspec["gold"])
+
 func _starve(seat: int) -> void:
 	# An empty granary costs one unit a minute. Soldiers leave before peasants.
 	var unlucky: Array = []
@@ -690,17 +701,7 @@ func _starve(seat: int) -> void:
 			unlucky.append(actor)
 	if unlucky.is_empty():
 		return
-	unlucky.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var aworker := 1 if _is_worker(a) else 0
-		var bworker := 1 if _is_worker(b) else 0
-		if aworker != bworker:
-			return aworker < bworker
-		var asilver := int(Catalog.UNITS[a["proto"]]["silver"])
-		var bsilver := int(Catalog.UNITS[b["proto"]]["silver"])
-		if asilver != bsilver:
-			return asilver > bsilver
-		return int(Catalog.UNITS[a["proto"]]["upkeep"]) > int(Catalog.UNITS[b["proto"]]["upkeep"])
-	)
+	unlucky.sort_custom(_desert_order)
 	var leaving: Dictionary = unlucky[0]
 	leaving["hp"] = 0.0
 	say("A %s %s leaves for lack of food" % [Catalog.SEAT_NAME[seat], Catalog.UNITS[leaving["proto"]]["name"]])

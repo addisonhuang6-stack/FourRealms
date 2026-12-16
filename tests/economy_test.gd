@@ -18,6 +18,14 @@ func fresh(survival: bool = true) -> RefCounted:
 	g.human.fill(true)
 	return g
 
+func roster(g: RefCounted, seat: int) -> Array:
+	var units: Array = []
+	for actor in g.actors:
+		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
+			units.append(str(actor["proto"]))
+	units.sort()
+	return units
+
 func food_after_minute(g: RefCounted) -> int:
 	var start: int = g.food[0]
 	for i in range(Rules.UPKEEP_EVERY):
@@ -136,9 +144,31 @@ func _initialize() -> void:
 	var fed_ok = fresh(false)
 	fed_ok.food[0] = 1
 	fed_ok.order(0, "build", {"proto": "farm", "x": 9, "y": 8})
+	var fed_before: Array = roster(fed_ok, 0)
 	for i in range(Rules.UPKEEP_EVERY):
 		fed_ok.step()
-	expect(fed_ok.food[0] > 0 and fed_ok._count_actors(0, "peasant") == Rules.START_PEASANTS, "A working farm feeds everyone, nobody leaves")
+	expect(fed_ok.food[0] > 0 and roster(fed_ok, 0) == fed_before, "A working farm feeds the whole roster, nobody leaves")
+
+	# --- when several soldiers tie on silver and upkeep, the costlier one leaves ---
+	var mixed = fresh(false)
+	for a in mixed.actors:
+		if int(a["owner"]) == 0 and not mixed._is_worker(a):
+			a["hp"] = 0.0
+	mixed._spawn_actor(0, "militia", 10.0, 10.0, 0)
+	mixed._spawn_actor(0, "archer", 10.2, 10.0, 0)
+	mixed._spawn_actor(0, "silver", 10.4, 10.0, 0)
+	mixed.food[0] = 0
+	for i in range(Rules.UPKEEP_EVERY):
+		mixed.step()
+	expect(mixed._count_actors(0, "silver") == 0, "The silver-costed guard leaves first, then the archer, then the militia")
+	for i in range(Rules.UPKEEP_EVERY):
+		mixed.step()
+	expect(mixed._count_actors(0, "archer") == 0, "Next minute the 35 gold archer leaves")
+	expect(mixed._count_actors(0, "militia") == 1, "The 15 gold militia is the last soldier to go")
+	for i in range(Rules.UPKEEP_EVERY):
+		mixed.step()
+	expect(mixed._count_actors(0, "militia") == 0 and mixed._count_actors(0, "peasant") == Rules.START_PEASANTS,
+		"Then the last soldier leaves while the peasants are still there")
 
 	# --- the computer stops wasting gold on siege gear during the defence ---
 	var defence = fresh(true)
@@ -153,6 +183,11 @@ func _initialize() -> void:
 			if int(a["owner"]) == s and float(a["hp"]) > 0 and not defence._is_worker(a):
 				defenders += 1
 	expect(defenders >= 8, "The defence computer still fields an army, %d soldiers" % defenders)
+	var pressed := 0
+	for s in range(4):
+		if defence.pop_cap(s) - defence.pop_used(s) < 4:
+			pressed += 1
+	expect(pressed >= 1, "In the defence the computer may fill the four sapper slots")
 
 	# --- but the siege mode still needs it ---
 	var siege = fresh(false)
@@ -164,6 +199,9 @@ func _initialize() -> void:
 		if siege._has_building(s, "siege"):
 			yards += 1
 	expect(yards >= 1, "The siege mode computer still builds its siege yard")
+	for s in range(4):
+		if siege._count_actors(s, "sapper") == 0:
+			expect(siege.pop_cap(s) - siege.pop_used(s) >= 4, "Seat %d keeps its four sapper slots free until it has two sappers" % s)
 
 	print("ECONOMY_TEST checks=%d failed=%d" % [checks, failed])
-	quit()
+	quit(int(failed > 0))

@@ -53,10 +53,22 @@ func run() -> void:
 	expect(main.game.idle_peasants(0) == 1, "The third peasant has no free slot")
 	expect(main.hud.economy_label.text.contains("idle"), "The income line says a peasant is idle")
 
-	# --- an empty granary is called out ---
+	# --- the warning forecasts the shortfall after that minute's harvest ---
 	main.game.food[0] = 0
 	main.hud.refresh()
-	expect(main.hud.economy_label.text.contains("leaves each minute"), "The income line warns that a unit leaves when food runs out")
+	expect(not main.hud.economy_label.text.contains("leaves each minute"),
+		"A farm that covers the mouths from an empty store shows no departure warning")
+	for structure in main.game.structures:
+		if int(structure["owner"]) == 0 and str(structure["proto"]) == "farm":
+			structure["hp"] = 0.0
+	main.game.food[0] = 1
+	main.hud.refresh()
+	expect(main.hud.economy_label.text.contains("leaves each minute"),
+		"One food short of feeding the kingdom warns that a unit leaves")
+	main.game.food[0] = main.game.food_upkeep_total(0)
+	main.hud.refresh()
+	expect(not main.hud.economy_label.text.contains("leaves each minute"),
+		"Exactly enough food for every mouth shows no departure warning")
 
 	# --- prices read as food, never as Free plus food ---
 	main.hud.show_tab("army")
@@ -72,4 +84,4 @@ func run() -> void:
 	expect(militia_text == "15 gold 10 food", "The militia card asks for 15 gold and 10 food, got '%s'" % militia_text)
 
 	print("ECONOMY_HUD_TEST checks=%d failed=%d" % [checks, failed])
-	quit()
+	quit(int(failed > 0))
