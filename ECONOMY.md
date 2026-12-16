@@ -39,6 +39,8 @@ Peasants are workers, tagged `worker`. They do not march with All March. They sp
 - A peasant takes the nearest own resource building that still has a free slot.
 - A peasant with no free slot produces nothing.
 - One function decides the work: `worker_slots(seat)`. The payout and every preview call it.
+- A peasant with no free slot is counted by `idle_peasants(seat)` and shown in the income
+  line, so a surplus worker is visible instead of silently wasted.
 
 ## 4. Yields per minute
 
@@ -70,10 +72,24 @@ Unchanged. Peasants count 1 each. The keep gives 10. A house gives 6.
 
 Peasants do **not** count toward the three-kingdom inner-ring ritual that drops Hell Keep's shield. They do **not** take a march order. The computer replaces a lost peasant before it spends gold on more buildings.
 
+The computer also stops building siege gear during the 25-wave defence. A siege yard,
+sappers and the four population slots reserved for them only make sense in the siege
+mode, where Hell Keep has to be broken. In the defence they were dead weight: the
+computer held a siege yard and kept 4 of its 16 population free while its army stopped
+at 8 soldiers.
+
 ## 8. Unchanged
 
 Wave timing, wave strength, damage, reach, map, terrain, victory and defeat, the 20-minute clock, the council, pacts and the traitor role are untouched.
 
 ## 9. Tests
 
-`tests/economy_test.gd` checks starting stocks, starting peasants, worker yields, food upkeep, farm food instead of gold, peasant and soldier food costs, blocked recruitment, peasants excluded from the shield ritual, peasants ignoring a march order, and food surviving a save and load.
+`tests/economy_test.gd`, 34 checks: starting stocks, starting peasants, worker yields, food upkeep, farm food instead of gold, peasant and soldier food costs, blocked recruitment, peasants excluded from the shield ritual, peasants ignoring a march order, food surviving a save and load, and the computer not building siege gear in the defence while still building it in the siege mode.
+
+`tests/economy_hud_test.gd`, 17 checks on the real scene: Gold, Silver, Food and count
+`used / cap`; the income line reporting food in, eaten and idle peasants; the income
+line turning red while food falls; and the recruit cards reading `25 food` and
+`15 gold 10 food` rather than `Free + 25 food`.
+
+Whole project, Godot 4.7.2: rules 44, survival 37, UI 37, economy 34, economy HUD 17,
+zero failures. Headless startup prints `SIJING ready actors=20 structures=9`.

@@ -515,7 +515,7 @@ func _ai_seat(seat: int) -> void:
 			plan.append("gold")
 		if not _has_building(seat, "silver"):
 			plan.append("silver")
-		if not _has_building(seat, "siege"):
+		if not survival and not _has_building(seat, "siege"):
 			plan.append("siege")
 		if _count_proto(seat, "farm") < 3:
 			plan.append("farm")
@@ -525,14 +525,14 @@ func _ai_seat(seat: int) -> void:
 				continue
 			if _build(seat, proto, cell.x, cell.y) == "":
 				return
-	if _has_building(seat, "siege") and _count_actors(seat, "sapper") < 2 and silver[seat] >= Catalog.sapper_cost(kingdoms[seat], "sapper").y:
+	if not survival and _has_building(seat, "siege") and _count_actors(seat, "sapper") < 2 and silver[seat] >= Catalog.sapper_cost(kingdoms[seat], "sapper").y:
 		_train(seat, "sapper")
 		return
 	if _count_actors(seat, "peasant") < 4 and pop_used(seat) < pop_cap(seat) - 4 and food[seat] >= Catalog.PEASANT_FOOD:
 		if _train(seat, "peasant") == "":
 			return
-	# Preserve four population slots for two silver siege specialists.
-	if _count_actors(seat, "sapper") < 2 and pop_used(seat) >= pop_cap(seat)-4:
+	# The siege effort needs four population slots for two sappers, but only in the siege mode.
+	if not survival and _count_actors(seat, "sapper") < 2 and pop_used(seat) >= pop_cap(seat)-4:
 		return
 	if gold[seat] < upkeep_total(seat) + 15:
 		return
@@ -624,6 +624,13 @@ func _income() -> void:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "sig-arab-dhow":
 				gold[seat] += 8
 				break
+
+func idle_peasants(seat: int) -> int:
+	var crew := worker_slots(seat)
+	var working := 0
+	for id in crew:
+		working += int(crew[id])
+	return maxi(0, _count_actors(seat, "peasant") - working)
 
 func income_food_total(seat: int) -> int:
 	if fallen[seat] or exiled[seat]:

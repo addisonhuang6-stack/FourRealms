@@ -397,9 +397,17 @@ func refresh() -> void:
 		ore_cargo = " · %d ore waiting for a cart" % int(g.ore[0])
 	var food_in: int = g.income_food_total(0)
 	var food_eat: int = g.food_upkeep_total(0)
-	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d (eat −%d)  ·  ore +%d cargo%s    ·  settles in %d sec" % [
-		income - upkeep, upkeep, food_in - food_eat, food_eat, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
-	economy_label.modulate=RED if income<upkeep else Color.WHITE
+	var food_net: int = food_in - food_eat
+	var idle: int = g.idle_peasants(0)
+	var idle_note := ""
+	if idle > 0:
+		idle_note = "  ·  %d idle peasant%s, no free farm or mine" % [idle, "" if idle == 1 else "s"]
+	var hunger := ""
+	if int(g.food[0]) == 0 and food_eat > 0:
+		hunger = "  ·  no food, %d mouths unfed" % food_eat
+	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d net (eat −%d)%s%s  ·  ore +%d cargo%s    ·  settles in %d sec" % [
+		income - upkeep, upkeep, food_net, food_eat, idle_note, hunger, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
+	economy_label.modulate = RED if (income < upkeep or food_net < 0) else Color.WHITE
 	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="Doom  %02d:%02d"%[left/60,left%60]
 	if g.survival:
 		left = maxi(0, host.Catalog.SURVIVAL_LIMIT - int(g.tick))

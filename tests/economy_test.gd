@@ -117,5 +117,30 @@ func _initialize() -> void:
 	expect(loaded.food[0] == 77, "Saving keeps the food stock")
 	expect(loaded._count_actors(0, "peasant") == g._count_actors(0, "peasant"), "Saving keeps the workforce")
 
+	# --- the computer stops wasting gold on siege gear during the defence ---
+	var defence = fresh(true)
+	defence.human.fill(false)
+	for i in range(700):
+		defence.step()
+	for s in range(4):
+		expect(not defence._has_building(s, "siege"), "Seat %d builds no siege yard in the 25-wave defence" % s)
+	var defenders := 0
+	for s in range(4):
+		for a in defence.actors:
+			if int(a["owner"]) == s and float(a["hp"]) > 0 and not defence._is_worker(a):
+				defenders += 1
+	expect(defenders >= 8, "The defence computer still fields an army, %d soldiers" % defenders)
+
+	# --- but the siege mode still needs it ---
+	var siege = fresh(false)
+	siege.human.fill(false)
+	for i in range(700):
+		siege.step()
+	var yards := 0
+	for s in range(4):
+		if siege._has_building(s, "siege"):
+			yards += 1
+	expect(yards >= 1, "The siege mode computer still builds its siege yard")
+
 	print("ECONOMY_TEST checks=%d failed=%d" % [checks, failed])
 	quit()
