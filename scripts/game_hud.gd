@@ -947,12 +947,14 @@ func refresh_cards() -> void:
 			price_text = " ".join(price_parts)
 		var detail = describe_build(proto) if item["building"] else ("Works farms and mines · does not fight" if proto == "peasant" else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[host.game.training_site(proto)]["name"]])
 		var cadence:=0.0
+		var attack := 0
 		var facility:=""
 		if not item.building and proto!="peasant":
 			cadence=host.game.attack_interval(proto,seat)
 			facility=host.Catalog.BUILDINGS[host.game.training_site(proto)].name
 			if proto=="archer" and host.game.producer(seat,proto).get("proto")=="range":facility="Archery Range"
-			detail="%d ATK  ·  %.1fs  ·  %s range  ·  %d pop"%[spec.damage,cadence,spec.reach,spec.pop]
+			attack = int(spec.damage) + host.game.weapon_bonus(proto, seat)
+			detail="%d ATK  ·  %.1fs  ·  %.1f range  ·  %d pop"%[attack,cadence,host.game.recruit_range(proto, seat),spec.pop]
 		if item["building"]:
 			var plot: Vector2i = host.game.footprint(proto, Vector2i.ZERO).size
 			if proto=="district": plot=Town.grounds(Vector2i.ZERO).size
@@ -977,7 +979,7 @@ func refresh_cards() -> void:
 		if item["building"] and seat == 0 and host.game.campaign.ranks[1] >= 2 and proto in S.PARAPETS: hp *= 1.4
 		b.tooltip_text="%s\nHealth %d\n%s"%[spec["name"],hp,detail]
 		if cadence>0:
-			b.tooltip_text+="\n%s · upkeep %d gold/min\nOne attack every %.1f seconds"%[facility,spec.upkeep,cadence]
+			b.tooltip_text+="\n%s · upkeep %d gold/min\nOne attack every %.1f seconds · %.1f DPS\nIncludes weapon research. Field and target bonuses vary."%[facility,spec.upkeep,cadence,attack/cadence]
 			if not host.game.survival:b.tooltip_text+="\nCan damage Hell fortifications" if spec.silver_damage else "\nCannot pierce Hell fortifications"
 
 func notify(text: String, bad: bool = false) -> void:
@@ -1016,6 +1018,21 @@ func _process(delta: float) -> void:
 	refresh_accum+=delta
 	if refresh_accum<.2:return
 	refresh_accum=0;refresh()
+
+# A short attack can finish between general HUD refreshes. Only update
+# the active fighter's two lines when advancing the simulation clock.
+func refresh_fighter(selected: Dictionary) -> void:
+	if selected.get("kind") != "actor" or selected.proto == "peasant": return
+	var spec: Dictionary = host.Catalog.UNITS[selected.proto]
+	if selected.has("muster") and selected.has("tactical_path"):
+		selection_label.text = "%s · Forming ranks\nRight-click to move · S to hold here" % spec.name
+		return
+	var recovery := "Ready" if selected.cooldown <= 0 else "Next %.1fs" % selected.cooldown
+	var g = host.game
+	var title := "%s · %d/%d HP · %s" % [spec.name, maxf(0,selected.hp), selected.get("max_hp",spec.hp), recovery]
+	var interval: float = g.attack_interval(selected.proto, selected.owner, selected.get("enraged",false))
+	var info := "%s · range %s · %.1fs / attack" % [host.controls.unit_status(selected),g.attack_range(selected),interval]
+	selection_label.text = title + "\n" + info + (" · Veteran" if selected.get("veteran",false) else "")
 
 func refresh() -> void:
 	if host==null or resource_values.is_empty():return
@@ -1200,9 +1217,14 @@ func refresh() -> void:
 	cancel_button.visible = not host.armed_build.is_empty()
 	if host.armed_build.is_empty() and host.selected_units.size() > 1:
 		var types := {}
+		var ready := 0
+		var fighters := 0
 		for id in host.selected_units:
 			var unit: Dictionary = host.entity(id)
 			if not unit.is_empty():
+				if unit.proto != "peasant":
+					fighters += 1
+					if unit.cooldown <= 0: ready += 1
 				var unit_name: String = host.Catalog.UNITS[unit["proto"]]["name"]
 				types[unit_name] = int(types.get(unit_name, 0)) + 1
 		var composition: PackedStringArray = []
@@ -1210,6 +1232,7 @@ func refresh() -> void:
 			composition.append("%s ×%d" % [unit_name, types[unit_name]])
 		selection_label.text = "Selected %d · %s" % [host.selected_units.size(), "  ".join(composition)]
 		if labor: selection_label.text += "\nRight-click a farm, mine or site · A for auto"
+		elif fighters > 0: selection_label.text += "\n%d/%d ready" % [ready, fighters]
 	elif host.armed_build!="":
 		var controls := "Left-click or drag · right-click or Esc cancels" if host.armed_build == "wall" else "Left-click places, right-click or Esc cancels"
 		selection_label.text = "%s\n%s · %s" % [build_preview if not build_preview.is_empty() else host.Catalog.BUILDINGS[host.armed_build]["name"], host.hover_reason if host.hover_reason != "" else "Green tiles can be built on", controls]
@@ -1229,11 +1252,7 @@ func refresh() -> void:
 					state = "%s %s" % [task if selected.get("working", false) else "Walking to", host.Catalog.BUILDINGS[selected.work_proto].name]
 				selection_label.text = "Peasant · %s\nRight-click farm, mine or site · A for auto" % state
 			elif selected["kind"] == "actor":
-				if selected.has("muster") and selected.has("tactical_path"):
-					selection_label.text = "%s · Forming ranks\nRight-click to move · S to hold here" % spec.name
-				else:
-					selection_label.text += " · range %s · %.1fs / attack" % [g.attack_range(selected),g.attack_interval(selected.proto,selected.owner,selected.get("enraged",false))]
-					if selected.get("veteran",false): selection_label.text += " · Veteran"
+				refresh_fighter(selected)
 			elif selected.owner == 0 and g.job_capacity(selected) > 0:
 				var present := 0
 				var inbound := 0

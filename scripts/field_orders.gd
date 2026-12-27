@@ -11,6 +11,16 @@ static func clear(actor: Dictionary) -> void:
 	for key in FLAGS: actor.erase(key)
 
 static func find(g, id: int) -> Dictionary:
+	# Movement and combat already index live positions. A whole group may be
+	# following the same target, so avoid a scan per soldier on each sample.
+	if g.combat_index_active:
+		if g.actor_search_order.has(id):
+			var actor: Dictionary = g.actors[g.actor_search_order[id]]
+			return actor if actor.hp > 0 and actor.aboard == 0 else {}
+		if g.structure_search_order.has(id):
+			var site: Dictionary = g.structures[g.structure_search_order[id]]
+			return site if site.hp > 0 else {}
+		return {}
 	for unit in g.actors:
 		if unit.id==id and unit.hp>0 and unit.aboard==0: return unit
 	for building in g.structures:
@@ -119,13 +129,13 @@ static func advance_leg(g, actor: Dictionary) -> void:
 			return
 
 static func track(g, actor: Dictionary) -> void:
-	# Repath at most once per simulation second. Normal movement samples stay cheap.
-	if actor.get("retask_tick",-1)==g.tick: return
 	var chase:=bool(actor.get("priority",false))
 	var id:=int(actor.get("tactical_target",-1) if chase else actor.get("escort",-1))
 	if id<0: return
-	actor["retask_tick"]=g.tick
 	var target:=find(g,id)
+	# Throttle pathfinding, never the transition past a defeated target.
+	if not target.is_empty() and actor.get("retask_tick",-1)==g.tick: return
+	actor["retask_tick"]=g.tick
 	if target.is_empty() or (chase and not g.sees(int(target.x),int(target.y))):
 		actor.erase("priority")
 		actor.erase("escort")

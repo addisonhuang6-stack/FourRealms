@@ -1,6 +1,9 @@
 extends Node2D
 
 const Catalog = preload("res://scripts/catalog.gd")
+# Projected boot-to-helmet height in the common orthographic render.
+# The militia idle frame spans 52 pixels at 3.815 render units per 112 pixels.
+const INFANTRY_HEIGHT := 52.0 * 3.815 / 112.0
 const TEAMS := [Color("80c6ff"), Color("e39481"), Color("e9b66f"), Color("b3c484")]
 const CLIP_TIME := {"idle": 1.1, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
 
@@ -71,6 +74,8 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 			draw.connect(meter.queue_redraw)
 		queue_redraw()
 		return
+	# Preserve elite tints when hit flashes reset sprite.modulate.
+	sprite.self_modulate = Catalog.ELITE_TINT.get(proto, Color.WHITE)
 	sprite.region_enabled = true
 	play("idle")
 	var side := float(art["size"])
@@ -78,6 +83,9 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	if Catalog.has_tag(proto, "navy"):
 		sprite.scale = Vector2.ONE * 8.5 * float(art["scale"]) / side
+	elif seat >= 0 and Catalog.has_tag(proto, "infantry"):
+		# Weapons and back banners extend outside this shared body scale.
+		sprite.scale = Vector2.ONE * (_figure_height() / INFANTRY_HEIGHT) * float(art["scale"]) / side
 	else:
 		var silhouette := maxf(1.0, float(bounds[3]) - float(bounds[1]))
 		sprite.scale = Vector2.ONE * (_figure_height() / silhouette)

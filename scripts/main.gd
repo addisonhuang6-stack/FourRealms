@@ -150,6 +150,8 @@ func _advance_match(seconds: float) -> void:
 				totals.setup(self,impacts)
 			for hit in impacts: show_strike(hit)
 		steps += 1
+	if steps > 0 and selected_units.size() == 1 and armed_build.is_empty() and controls.mode.is_empty():
+		hud.refresh_fighter(entity(selected_id))
 
 func _input(event: InputEvent) -> void:
 	# Capture gameplay keys before focused HUD buttons can consume Space, Tab or arrows.

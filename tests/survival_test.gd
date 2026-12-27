@@ -116,9 +116,17 @@ func _initialize() -> void:
 	var worker: Dictionary = drill.actors[1]
 	var soldier_start := float(soldier["x"])
 	var worker_start := float(worker["x"])
+	# Fast attackers may have returned to their posts by the sixth second.
+	var foe: Dictionary = drill.actors[2]
+	var advanced := false
+	var worker_stayed := true
 	for i in range(6):
 		drill.step()
-	expect(float(soldier["x"]) > soldier_start + 0.4, "A soldier on Hold steps toward an enemy within reach of the post.")
-	expect(is_equal_approx(float(worker["x"]), worker_start), "A peasant does not chase the enemy.")
+		advanced = advanced or float(soldier.x) > soldier_start + 0.4
+		worker_stayed = worker_stayed and is_equal_approx(float(worker.x), worker_start)
+	expect(advanced, "A soldier on Hold steps toward an enemy within reach of the post.")
+	expect(foe.hp <= 0 and soldier.hp > 0, "The soldier engages and defeats the invader.")
+	expect(absf(float(soldier.x) - soldier_start) <= 0.2, "The soldier returns to the post after combat.")
+	expect(worker_stayed, "A peasant does not chase the enemy.")
 	print("SURVIVAL_TEST checks=", checks, " failed=", failed)
 	quit(int(failed > 0))

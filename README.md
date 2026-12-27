@@ -19,19 +19,21 @@ Combat and movement resolve in tenths of a game second. The wave timer, construc
 
 | Unit | Seconds between attacks |
 |---|---:|
-| Samurai | 0.9 |
-| Light cavalry | 1.1 |
-| Militia | 1.2 |
-| Spearman | 1.5 |
-| Archer | 1.7 |
-| Warden | 2.1 |
-| Ming crossbowman | 2.3 |
-| Iron Ram | 2.7 |
-| Ballista in siege mode | 3.1 |
+| Samurai | 0.5 |
+| Militia | 0.6 |
+| Light cavalry | 0.7 |
+| Spearman | 0.9 |
+| Archer | 1.1 |
+| Warden | 1.4 |
+| Ming crossbowman | 1.6 |
+| Iron Ram | 1.9 |
+| Ballista in siege mode | 2.2 |
 
-Recruitment cards show the current interval. The field atlas lists base intervals. Shock Troops reduces eligible melee and cavalry intervals by 20%, rounded to tenths. Watch Rotation changes the tower interval from 3 to 2 seconds.
+Select a soldier to see the time until the next strike. A group shows how many weapons are ready. After a focused kill, the next queued move starts on the following movement sample, even while the weapon is recovering.
 
-The six courts have distinct rooflines, panel joinery, portrait frames and dispatch bindings. Hover over the kingdom heading to see its special rules. The field sprites use individual scales for the Hell army and a shared scale for human infantry. A militiaman stands about 32 world pixels tall beside a 28-pixel Ember.
+Recruitment cards include weapon research in attack and range. Hover to see sustained damage per second before situational bonuses. The field atlas lists base intervals. Shock Troops reduces eligible melee and cavalry intervals by 20%, rounded to tenths. Watch Rotation changes the tower interval from 3 to 2 seconds.
+
+The six courts have distinct rooflines, panel joinery, portrait frames and dispatch bindings. Hover over the kingdom heading to see its special rules. The field sprites use individual scales for the Hell army and a shared scale for human infantry. Militia and Embers both stand about 30 world pixels tall. Long spears and banners extend above the helmets of foot soldiers.
 
 ## The walled start
 
@@ -100,7 +102,7 @@ Defenders can **Call volley** once enemies enter a 10-tile radius of their keep.
 | 18 | Frostwing | Keep anti-air units near home. |
 | 21 | Citadel Breaker | Intercept this heavy siege beast with spears. |
 | 24 | Dusk Reaver | Brace for a second charge after each hit. |
-| 25 | Tidelord | At half health the boss strikes every 1.4 seconds instead of 2.4. |
+| 25 | Tidelord | The boss starts with 1.6 seconds between strikes. At half health, the interval drops to 0.9 seconds. |
 
 You start with two peasants. They work farms and mines on their own. The three stocks you manage are gold, silver, and food. Food is grown on farms, spent to raise peasants and soldiers, and eaten each minute. See [ECONOMY.md](ECONOMY.md).
 

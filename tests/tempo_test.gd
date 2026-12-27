@@ -78,7 +78,26 @@ func _initialize()->void:
 	old.actors[2].cooldown=4
 	live.restore(old)
 	check(is_equal_approx(live.actors[2].cooldown,float(C.UNITS["archer"]["period"])),"Legacy cooldown is capped on loading")
+	check_focus_queue()
 	call_deferred("ui_test")
+
+func check_focus_queue() -> void:
+	var g = fresh()
+	g._spawn_actor(0,"militia",20.5,20.5,0)
+	g._spawn_actor(-1,"hell-ember",21.5,20.5,0)
+	var unit: Dictionary = g.actors.front()
+	var target: Dictionary = g.actors.back()
+	target.hp = 1
+	target.halted = true
+	target.cooldown = 99
+	g.update_fog()
+	check(g.order(0,"tactical",{"ids":[unit.id],"mode":"focus","cell":Vector2i(21,20),"target":target.id}) == "", "Focus issued")
+	check(g.order(0,"tactical",{"ids":[unit.id],"mode":"move","cell":Vector2i(18,20),"append":true}) == "", "Move queued after focus")
+	g.advance_slice()
+	check(target.hp <= 0 and unit.cooldown > 0, "First swing defeats the target")
+	g.advance_slice()
+	check(unit.x < 20.5 and not unit.has("priority") and unit.cooldown > 0, "Next waypoint resumes during recovery, before the next whole second")
+
 
 func ui_test()->void:
 	var m=load("res://scenes/main.tscn").instantiate()
@@ -109,13 +128,35 @@ func ui_test()->void:
 	m._advance_match(.1)
 	var hp:float=enemy.hp
 	check(hp<36 and m.bodies[soldier.id].clip=="attack","Attack and hit before first economy tick")
+	check("Next 0.6s" in m.hud.selection_label.text, "Live recovery after first swing")
 	var gap := roundi(float(C.UNITS["militia"]["period"]) * 10.0)
 	for n in range(gap - 1):m._advance_match(.1)
+	check("Next 0.1s" in m.hud.selection_label.text, "Live recovery before second swing")
 	check(hp==enemy.hp,"Attack cannot occur early")
 	m._advance_match(.1)
 	check(m.bodies[soldier.id].last_attack==2 and enemy.hp<hp,"Animation and damage track second swing")
 	for n in range(10 - gap - 1):m._advance_match(.1)
 	check(g.tick==1,"The economy clock still turns on the whole second")
+	g._spawn_actor(0,"spear",18.5,12.5,0)
+	var pike: Dictionary = g.actors.back()
+	g._spawn_actor(0,"archer",19.5,12.5,0)
+	var archer: Dictionary = g.actors.back()
+	m._sync()
+	var a = m.bodies[soldier.id]
+	var b = m.bodies[pike.id]
+	check(is_equal_approx(a.sprite.scale.y*a.art.size/a.art.scale, b.sprite.scale.y*b.art.size/b.art.scale) and b.pick_rect().size.y > own*1.25, "Pike extends above the helmet without shrinking the soldier")
+	m.controls.select_ids([soldier.id, pike.id, archer.id])
+	m.hud.refresh()
+	check("2/3 ready" in m.hud.selection_label.text, "Group readiness excludes cooling weapons")
+	var base_range: float = g.attack_range(archer)
+	g.studied[0]["fletching"] = true
+	m.hud.refresh_cards()
+	var card: String = m.hud.cards[0].button.tooltip_text
+	check("9 ATK" in card and "5.0 range" in card and "8.2 DPS" in card, "Archer card shows research and damage per second")
+	check(is_equal_approx(g.attack_range(archer), base_range + .5) and is_equal_approx(g._damage(archer,enemy), 9.0), "Archer upgrades match real attacks")
+	g.studied[0]["forging"] = true
+	g.studied[0]["iron_casting"] = true
+	check(is_equal_approx(g._damage(soldier,enemy), 11.0) and is_equal_approx(g._damage(archer,enemy), 9.0), "Melee research does not affect archers")
 	for country in C.KINGDOM_NAME:
 		m.hud.apply_country(country)
 		await process_frame

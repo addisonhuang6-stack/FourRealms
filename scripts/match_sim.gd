@@ -1947,6 +1947,14 @@ func _bounty(actor: Dictionary, killer: int) -> void:
 	if int(reward[1]) > 0:
 		say("%s destroys a %s and gains %d silver" % [Catalog.SEAT_NAME[killer], Catalog.UNITS[actor["proto"]]["name"], int(reward[1])])
 
+func weapon_bonus(proto: String, owner: int) -> int:
+	if owner < 0 or Catalog.has_tag(proto, "siege"): return 0
+	if Catalog.has_tag(proto, "ranged"):
+		return int(_knows(owner, "fletching")) + int(_knows(owner, "bodkin"))
+	if Catalog.has_tag(proto, "infantry"):
+		return 2 * (int(_knows(owner, "forging")) + int(_knows(owner, "iron_casting")))
+	return 0
+
 func _damage(actor: Dictionary, target: Dictionary) -> float:
 	var proto := str(actor["proto"])
 	var unit: Dictionary = Catalog.UNITS[proto]
@@ -1989,17 +1997,7 @@ func _damage(actor: Dictionary, target: Dictionary) -> float:
 	if proto in ["sig-frank-knight", "sig-frank-rider"] and (_on_road(actor) or (survival and actor.get("sortie",false))):
 		amount *= 1.4
 	var owner := int(actor.get("owner", -1))
-	if owner >= 0 and "siege" not in actor_tags:
-		if "ranged" in actor_tags:
-			if _knows(owner, "fletching"):
-				amount += 1.0
-			if _knows(owner, "bodkin"):
-				amount += 1.0
-		elif "infantry" in actor_tags:
-			if _knows(owner, "forging"):
-				amount += 2.0
-			if _knows(owner, "iron_casting"):
-				amount += 2.0
+	amount += weapon_bonus(proto, owner)
 	if survival:
 		if owner == 0 and "navy" not in actor_tags:
 			if campaign.ranks[0] >= 1 and Strategy.field(actor): amount *= 1.25
@@ -2022,19 +2020,21 @@ func _by_wall(actor: Dictionary) -> bool:
 			if not site.is_empty() and site.owner == actor.owner and site.built and site.hp > 0 and site.proto in Strategy.PARAPETS: return true
 	return false
 
+func recruit_range(proto: String, owner: int) -> float:
+	var reach := float(Catalog.UNITS[proto]["reach"])
+	if Catalog.has_tag(proto, "ranged"):
+		reach += 0.5 * weapon_bonus(proto, owner)
+	return reach
+
 func attack_range(actor: Dictionary) -> float:
 	var proto := str(actor["proto"])
-	var reach := float(Catalog.UNITS[proto]["reach"])
 	var owner := int(actor.get("owner", -1))
+	var reach := recruit_range(proto, owner)
 	if actor.get("deployed",false) and Catalog.has_tag(proto,"ranged"): reach+=1.0
 	if owner >= 0 and Catalog.has_tag(proto, "ranged") and not Catalog.has_tag(proto, "siege"):
 		if survival and not Catalog.has_tag(proto,"navy"):
 			if height_at(floori(actor.x),floori(actor.y)) >= 2: reach += .5
 			if _by_wall(actor): reach += 2.0 if owner == 0 and campaign.ranks[1] >= 3 else 1.0
-		if _knows(owner, "fletching"):
-			reach += 0.5
-		if _knows(owner, "bodkin"):
-			reach += 0.5
 	return reach
 
 func _acquire(actor: Dictionary) -> Dictionary:
@@ -2043,18 +2043,15 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	var proto: String = actor.proto
 	var focus := int(actor.get("tactical_target", -1))
 	if focus >= 0:
-		for enemy in actors:
-			if int(enemy["id"]) == focus and int(enemy["owner"]) < 0 and float(enemy["hp"]) > 0 and int(enemy["aboard"]) == 0:
-				if Vector2(float(actor["x"]), float(actor["y"])).distance_to(Vector2(float(enemy["x"]), float(enemy["y"]))) <= reach:
-					return enemy
-				break
-	if actor.get("priority",false):
-		var enemy:=Orders.find(self,focus)
-		if enemy.get("kind")=="structure" and enemy.owner<0:
-			var p:=Vector2(actor.x,actor.y)
-			var area:Rect2i=enemy.footprint
-			if p.distance_to(p.clamp(Vector2(area.position),Vector2(area.end)))<=reach: return enemy
-		return {}
+		var enemy := Orders.find(self,focus)
+		if not enemy.is_empty() and enemy.owner < 0:
+			var point := Vector2(actor.x,actor.y)
+			if enemy.kind == "actor":
+				if point.distance_squared_to(Vector2(enemy.x,enemy.y)) <= reach * reach: return enemy
+			elif actor.get("priority",false):
+				var area: Rect2i = enemy.footprint
+				if point.distance_to(point.clamp(Vector2(area.position),Vector2(area.end))) <= reach: return enemy
+	if actor.get("priority",false): return {}
 	if actor.has("ground_focus"):
 		var spot:=Vector2(actor.ground_focus)+Vector2.ONE*.5
 		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner)
