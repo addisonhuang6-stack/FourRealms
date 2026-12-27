@@ -14,12 +14,17 @@ func expect(ok: bool, context: String) -> void:
 func _initialize() -> void:
 	var game := Sim.new()
 	game.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
+	expect(game.sees(8, 8), "Dynamic vision covers your keep.")
+	expect(not game.explored(Rules.CENTER, Rules.CENTER), "Static fog hides the Hell city until it is scouted.")
+	game.fog_explored[Rules.CENTER * Rules.SIZE + Rules.CENTER] = 1
+	game.update_fog()
+	expect(game.explored(Rules.CENTER, Rules.CENTER) and not game.sees(Rules.CENTER, Rules.CENTER), "Explored ground stays remembered after vision leaves.")
 	game.human.fill(true)
 	for i in range(Rules.WAVE_INTERVAL - 1):
 		game.step()
 	expect(game.wave == 0 and game.remaining_invaders() == 0, "First wave follows the preparation countdown.")
 	game.step()
-	expect(game.wave == 1 and game.remaining_invaders() == 4, "First wave attacks each standing kingdom.")
+	expect(game.wave == 1 and game.remaining_invaders() == 12, "First wave attacks each standing kingdom.")
 	var first: Dictionary = game.actors.back()
 	var start := Vector2(float(first["x"]), float(first["y"]))
 	for i in range(8):
@@ -39,7 +44,7 @@ func _initialize() -> void:
 		game.step()
 		expect(game.wave == number and game.winner.is_empty(), "Wave %d starts before any victory." % number)
 	expect(game._count_actors(-1, "hell-tidelord") == 1, "The final wave includes the Tidelord.")
-	expect(game.tick == 15 * 60, "Wave 25 starts at 15 minutes, leaving five minutes to finish.")
+	expect(game.tick == 750, "Wave 25 starts at 12:30, leaving 7:30 to finish.")
 	var timed_out := Sim.new()
 	timed_out.restore(game.snapshot())
 	timed_out.tick = Rules.SURVIVAL_LIMIT - 2
@@ -65,5 +70,55 @@ func _initialize() -> void:
 	restored.fallen[0] = true
 	restored._victory()
 	expect(restored.winner == "hell", "Losing the player's keep ends the defense.")
+	var ally := Sim.new()
+	ally.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
+	ally.human[1] = false
+	ally.gold[1] = 2000
+	ally.silver[1] = 400
+	ally.food[1] = 400
+	for actor in ally.actors:
+		if int(actor["owner"]) == 1 and str(actor["proto"]) != "peasant":
+			actor["stance"] = "siege"
+	for i in range(16):
+		ally._ai_seat(1)
+	expect(ally._has_building(1, "farm"), "A survival ally grows food.")
+	expect(not ally._has_building(1, "siege") and ally._count_actors(1, "sapper") == 0, "A survival ally does not prepare a Hell assault.")
+	var still_marching := false
+	for actor in ally.actors:
+		if int(actor["owner"]) == 1 and str(actor["proto"]) != "peasant" and str(actor["stance"]) == "siege":
+			still_marching = true
+	expect(not still_marching, "A survival ally holds its road instead of marching on Hell.")
+	var spilled := Sim.new()
+	spilled.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
+	spilled.human.fill(true)
+	spilled._structure_down(spilled._keep(1))
+	expect(spilled.fallen[1] and spilled.log_lines.back().contains("march on your keep"), "A fallen ally warns that its road changes target.")
+	for i in range(Rules.WAVE_INTERVAL):
+		spilled.step()
+	var on_road := [0, 0, 0, 0]
+	for actor in spilled.actors:
+		if int(actor["owner"]) < 0 and float(actor["hp"]) > 0.0:
+			on_road[int(actor["lane"])] += 1
+	expect(on_road == [6, 0, 3, 3], "Wave 1 sends the fallen kingdom's formation to the player's flank: %s" % [on_road])
+	var drill := Sim.new()
+	drill.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
+	drill.human.fill(true)
+	drill.actors.clear()
+	for y in range(18, 24):
+		for x in range(18, 32):
+			drill.terrain[y][x] = "grass"
+	for structure in drill.structures:
+		structure["hp"] = 0.0
+	drill._spawn_actor(0, "militia", 20.5, 20.5, 0)
+	drill._spawn_actor(0, "peasant", 20.5, 18.5, 0)
+	drill._spawn_actor(-1, "hell-ember", 26.5, 20.5, 0)
+	var soldier: Dictionary = drill.actors[0]
+	var worker: Dictionary = drill.actors[1]
+	var soldier_start := float(soldier["x"])
+	var worker_start := float(worker["x"])
+	for i in range(6):
+		drill.step()
+	expect(float(soldier["x"]) > soldier_start + 0.4, "A soldier on Hold steps toward an enemy within reach of the post.")
+	expect(is_equal_approx(float(worker["x"]), worker_start), "A peasant does not chase the enemy.")
 	print("SURVIVAL_TEST checks=", checks, " failed=", failed)
 	quit(int(failed > 0))

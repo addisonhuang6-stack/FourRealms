@@ -39,22 +39,33 @@ func _initialize() -> void:
 	# --- a farm feeds people, it no longer pays gold ---
 	var mouths: int = g.food_upkeep_total(0)
 	expect(mouths == 5, "Two peasants and three starting soldiers eat 5 food a minute")
+	for structure in g.structures:
+		if int(structure["owner"]) == 0 and str(structure["proto"]) == "farm":
+			structure["hp"] = 0.0
 	var idle := food_after_minute(g)
 	expect(idle == -mouths, "No farm means food only falls by what people eat, got %d" % idle)
-	expect(g.order(0, "build", {"proto": "farm", "x": 9, "y": 8}) == "", "Build a farm")
-	var harvest: int = Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD
+	expect(g.order(0, "build", {"proto": "farm", "x": 3, "y": 5}) == "", "Build a farm")
+	g.finish_sites(0)
+	# Wait for the actual farm crew before measuring one full minute.
+	g._assign_work()
+	g.advance_movement(35)
+	var harvest: int = (Rules.FARM_FOOD + Rules.START_PEASANTS * Rules.PEASANT_FARM_FOOD)*Rules.PRODUCTION_SCALE
 	var fed := food_after_minute(g)
 	expect(fed == harvest - mouths,
 		"A farm plus two workers yields %d food, minus %d eaten, got %d" % [harvest, mouths, fed])
 	# --- the preview on screen must be the payout the farm really makes ---
-	expect(g.income_total(0) == Rules.KEEP_GOLD, "Farm adds no gold to the treasury preview, got %d" % g.income_total(0))
+	expect(g.income_total(0) == Rules.KEEP_GOLD*Rules.PRODUCTION_SCALE, "Farm adds no gold to the treasury preview, got %d" % g.income_total(0))
 	expect(g.income_food_total(0) == harvest, "Food preview is the farm harvest, %d vs %d" % [g.income_food_total(0), harvest])
-	expect(g.order(0, "build", {"proto": "silver", "x": 9, "y": 7}) == "", "Build a silver mine")
+	expect(g.order(0, "build", {"proto": "silver", "x": 11, "y": 7}) == "", "Build a silver mine")
+	g.finish_sites(0)
 	var ore_preview: int = g.income_ore_total(0)
-	var ore_start: int = g.ore[0]
-	for i in range(Rules.UPKEEP_EVERY):
-		g.step()
-	expect(g.ore[0] - ore_start == ore_preview, "Ore preview equals the ore actually mined, %d vs %d" % [ore_preview, g.ore[0] - ore_start])
+	var silver_start: int = g.silver[0]
+	for i in range(Rules.UPKEEP_EVERY): g.step()
+	var shipped: int=g.ore[0]
+	for cart in g.caravans:
+		if cart.owner==0: shipped+=cart.ore
+	var refined: int=((g.silver[0]-silver_start)*10+g.refining_credit[0])/7
+	expect(shipped+refined==ore_preview,"Refined and travelling ore match the production preview")
 
 	# --- peasants cost food to raise ---
 	g.food[0] = Rules.PEASANT_FOOD
@@ -118,4 +129,4 @@ func _initialize() -> void:
 	expect(loaded._count_actors(0, "peasant") == g._count_actors(0, "peasant"), "Saving keeps the workforce")
 
 	print("ECONOMY_TEST checks=%d failed=%d" % [checks, failed])
-	quit()
+	quit(1 if failed else 0)

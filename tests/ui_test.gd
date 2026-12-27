@@ -13,10 +13,41 @@ func run() -> void:
 	expect(main.paused and main.hud.overlay.visible,"Start menu pauses simulation")
 	main.hud.overlay.visible=false
 	main.view_seat=0
+	expect(main.hud.scout_button.visible and not main.hud.forge_row.visible, "Defender has scout controls only")
+	var gold: int = main.game.gold[0]
+	main.hud.scout_button.pressed.emit()
+	expect(main.game.report_verified and not main.hud.scout_button.visible and main.game.gold[0] == gold - main.Catalog.SCOUT_GOLD, "Scout button verifies and charges exactly once")
+	main.new_match(3, "frank", false)
+	main.hud.refresh()
+	var event := InputEventKey.new()
+	event.pressed = true
+	main.paused = false
+	event.keycode = KEY_C
+	main._unhandled_input(event)
+	var board = main.hud.council
+	expect(board.visible and main.paused and main.hud.modal_scrim.visible,"War Council pauses play")
+	board.choices[1].pressed.emit()
+	expect(main.game.campaign.ranks==[0,1,0] and board.choices[2].disabled,"War Council spends one point")
+	main._unhandled_input(event)
+	expect(not main.paused and not board.visible and not main.hud.modal_scrim.visible,"Council restores play")
+	event.keycode = KEY_E
+	event.shift_pressed=true
+	main._unhandled_input(event)
+	expect(main.game.campaign.brace==18 and main.hud.abilities[1].disabled,"Shift E activates Brace and updates cooldown")
+	event.shift_pressed=false
+	main.paused = true
+	main.game.campaign.events.append("refugees")
+	main.hud.council_button.pressed.emit()
+	board.actions[1].pressed.emit()
+	board.close()
+	expect(main.paused and main.game.food[0]==175 and main.game.campaign.events.is_empty(),"Event resolves without unpausing a paused match")
+	main.new_match(3,"frank",false)
+	main.hud.refresh()
 	var screen=main.world_to_screen(main._world_pos(9.5,8.5))
 	var cell=main.ground_cell(screen)
 	expect(cell==Vector2i(9,8),"Terrain picking matches displayed grid: "+str(cell))
-	main.arm_build("farm");main.place_build(screen)
+	var farm_screen = main.world_to_screen(main._world_pos(3.5, 5.5))
+	main.arm_build("farm");main.place_build(farm_screen)
 	expect(main.game._has_building(0,"farm") and main.game.gold[0]==170,"Mouse-space placement builds correct cell and deducts once")
 	main.cancel_build()
 	main.hud.show_tab("soldiers")
@@ -26,7 +57,10 @@ func run() -> void:
 		if card["proto"]=="silver":
 			expect(not card["building"] and not card["button"].text.contains("Silver Mine"), "Silver guard is a recruit, even though the mine shares its identifier")
 	expect(spear_reason.contains("Needs Barracks"),"Prerequisite explained on card")
-	main.game.order(0,"build",{"proto":"barracks","x":7,"y":9});main.hud.refresh_cards()
+	var plot: Vector2i = main.game._ai_spot(0, "barracks")
+	expect(main.game.order(0,"build",{"proto":"barracks","x":plot.x,"y":plot.y}) == "", "Barracks placed on a legal plot")
+	main.game.finish_sites(0)
+	main.hud.refresh_cards()
 	for card in main.hud.cards:
 		if card["proto"]=="spear":expect(not card["button"].disabled,"Recruit button unlocks after building")
 	main.train_unit("spear");expect(main.game.pop_used(0)==7,"UI recruit updates population")
@@ -65,24 +99,27 @@ func run() -> void:
 	expect(holder.position == paused_position, "Pausing halts soldier movement")
 	main.command_selected("defend")
 	expect(not actor.has("tactical_path"), "Stopping clears tactical movement")
-	actor["x"] = 15.4
-	actor["y"] = 15.5
-	actor["tactical_path"] = [Vector2i(15, 15), Vector2i(15, 16)]
+	actor["x"] = 17.4
+	actor["y"] = 17.5
+	actor["tactical_path"] = [Vector2i(17, 17), Vector2i(17, 18)]
 	actor["tactical_index"] = 0
 	actor["tactical_target"] = -1
-	main.game.terrain[15][15] = "grass"
-	main.game.terrain[16][15] = "grass"
+	main.game.terrain[17][17] = "grass"
+	main.game.terrain[18][17] = "grass"
 	main._sync()
 	main.game._move()
 	main._sync(true)
-	expect(holder.motion_track.size() == 2 and float(actor["y"]) > 15.7, "Reaching a waypoint uses remaining time on the next leg")
+	expect(holder.motion_track.size() == 2 and float(actor["y"]) > 17.7, "Reaching a waypoint uses remaining time on the next leg")
 	if holder.motion_track.size() == 2:
 		var turn: Vector3 = holder.motion_track[0]
 		holder.sample_motion(turn.z)
-		expect(holder.position.is_equal_approx(main._world_pos(15.5, 15.5)), "Rendered unit passes through the corner")
-		holder.sample_motion(.8)
+		expect(holder.position.is_equal_approx(main._world_pos(17.5, 17.5)), "Rendered unit passes through the corner")
+		var finish: Vector3 = holder.motion_track[1]
+		holder.sample_motion((turn.z + finish.z) * .5)
 		var in_grid: Vector2 = main.Battlefield.unproject(holder.position)
-		expect(is_equal_approx(in_grid.x, 15.5) and in_grid.y > 15.5 and holder.walking, "Unit keeps moving after turning")
+		expect(is_equal_approx(in_grid.x, 17.5) and in_grid.y > 17.5 and holder.walking, "Unit keeps moving after turning")
+		holder.sample_motion(finish.z)
+		expect(not holder.walking and holder.position == holder.ground_target, "Walking stops at the destination")
 	main.clear_selection()
 	expect(main.selected_units.is_empty() and main.selected_id == -1, "Clear selection removes all group members")
 	main.view_seat=1;var gold_before=main.game.gold[0];main.train_unit("militia")
@@ -104,16 +141,192 @@ func run() -> void:
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
-	press.position = main.world_to_screen(main._world_pos(7.5, 6.5))
+	press.position = main.world_to_screen(main._visual_pos(7.5, 6.5))
 	main._unhandled_input(press)
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
-	release.position = main.world_to_screen(main._world_pos(7.5, 4.5))
+	release.position = main.world_to_screen(main._visual_pos(7.5, 4.5))
 	main._input(release)
 	var first_wall: Dictionary = main.game._structure_at(7, 6)
 	expect(first_wall.get("wall_vertical", false) and main.game._structure_at(7, 5).get("proto") == "wall", "Wall drag builds and orients adjacent segments")
 	expect(main.game._structure_at(7, 4).is_empty() and main.game.gold[0] == 0, "Unaffordable wall segments are skipped")
 	main.cancel_build()
 	expect(main.wall_start.x < 0 and main.plots.get_child_count() == 0, "Cancel clears wall interaction")
+	main.hud.show_start()
+	var role: OptionButton = main.hud.overlay_box.get_node("Role")
+	role.select(1)
+	role.item_selected.emit(1)
+	for option in main.hud.overlay_box.get_children():
+		if option is Button and option.text == "Play as Traitor":
+			option.pressed.emit()
+			break
+	main.paused = true
+	expect(main.game.traitor == 0 and main.hud.forge_row.visible and not main.hud.scout_button.visible, "Traitor role starts from the menu")
+	main.hud.forge_row.get_child(2).pressed.emit()
+	expect(main.game.reported_size == 2 and not main.hud.forge_row.visible, "Send and lock the chosen estimate")
+	main.game.wave = 20
+	main.game.tick = 630
+	main.game.next_wave_tick = 630
+	main.hud.refresh()
+	expect(not main.hud.command_row.visible, "No commands before wave 21")
+	main.game._spawns()
+	for variant in main.Catalog.ELITE_ART:
+		main.game._spawn_hell(variant, 1, 1)
+	main._sync()
+	main.hud.refresh()
+	expect(main.hud.command_row.visible and not main.hud.volley_button.visible, "Wave 21 reveals army controls")
+	main.hud.command_row.get_child(1).pressed.emit()
+	expect(main.game.army_target == 2 and main.hud.command_row.get_child(1).disabled, "Command button sets and marks the target")
+	for invader in main.game.actors:
+		if main.Catalog.ELITE_ART.has(invader.proto):
+			var body = main.bodies[invader.id]
+			expect(body.sprite.texture != null and body.sprite.self_modulate != Color.WHITE and body.art.clips.has("walk"), "Distinct animated variant " + invader.proto)
+	# Allow nested containers and wrapped labels to complete Godot's deferred layout.
+	for frame in range(4): await process_frame
+	var dispatch_rect: Rect2 = main.hud.dispatch.get_global_rect()
+	var map_rect: Rect2 = main.hud.map.get_parent().get_parent().get_global_rect()
+	expect(dispatch_rect.size.y > 200 and dispatch_rect.end.y < map_rect.position.y, "Army controls %s clear the minimap %s" % [dispatch_rect, map_rect])
+	main.new_match(3, "frank", false)
+	main.game.wave = 21
+	main.game.tick = 630
+	main.game._spawn_actor(-1, "hell-ember", 12.5, 12.5, 0)
+	main.hud.refresh()
+	expect(main.hud.volley_button.visible and not main.hud.command_row.visible, "Only defenders see the volley")
+	main.hud.volley_button.pressed.emit()
+	expect(main.game.volley_ready[0] > main.game.tick and main.hud.volley_button.disabled, "Support starts its visible cooldown")
+	main.hud.overlay.hide()
+	main.hud.worker_button.pressed.emit()
+	expect(main.workers_selected() and main.selected_units.size() == 1 and main.hud.selected_commands.get_child(5).text == "Auto  A", "Worker cycle and contextual order")
+	main.select_worker(true)
+	expect(main.selected_units.size() == 2, "All-worker shortcut excludes soldiers")
+	var farm: Dictionary = main.game.structures.filter(func(s): return s.owner == 0 and s.proto == "farm")[0]
+	var center_plot: Vector2 = main.world_to_screen(main.bodies[farm.id].pick_rect().get_center())
+	main._order_at(center_plot)
+	expect(main.entity(main.selected_id).get("manual_job") == farm.id, "Right click on farm artwork assigns workers")
+	main.command_selected("defend")
+	expect(not main.entity(main.selected_id).has("manual_job"), "X resumes automatic work")
+	main.game.advance_movement(15)
+	main._sync()
+	main.select_at(center_plot)
+	expect(main.hud.staffing.visible and main.hud.selection_label.text.contains("2/2 working"), "Inspect farm labor")
+	main.hud.staffing.get_child(1).pressed.emit()
+	expect(main.game.worker_slots(0).get(farm.id) == 1 and main.hud.worker_button.text.contains("1 idle"), "Farm minus releases one worker")
+	main.hud.staffing.get_child(0).pressed.emit()
+	expect(main.game.worker_slots(0).get(farm.id) == 2, "Farm plus sends a hand back")
+	var area: Rect2i = farm.footprint
+	main._building_ghost("farm", area, true)
+	var preview = main.plots.get_child(0)
+	expect(preview.position.is_equal_approx(main.bodies[farm.id].position) and is_equal_approx(preview.lift, main.bodies[farm.id].lift), "Placement and finished farm share the exact hillside base")
+	main._clear_plots()
+	var shortcut := InputEventKey.new()
+	shortcut.keycode = KEY_L
+	shortcut.shift_pressed=true
+	shortcut.pressed = true
+	main._unhandled_input(shortcut)
+	expect(main.ground.contours.visible, "Shift L reveals terrain contours")
+	main._unhandled_input(shortcut)
+	expect(not main.ground.contours.visible, "Shift L hides terrain contours")
+	var hillside := false
+	for y in range(2,55):
+		for x in range(2,55):
+			if main.game.height_at(x, y) < 2: continue
+			var point: Vector2 = main.world_to_screen(main._visual_pos(x+.75,y+.25))
+			hillside = main.ground_cell(point) == Vector2i(x,y)
+			break
+		if hillside: break
+	expect(hillside, "Input targets a raised tile")
+	main.new_match(3,"frank",false)
+	main.paused=true
+	var town=main.game
+	var hud=main.hud
+	var tower:Dictionary=town._structure_at(15,8)
+	main.selected_id=tower.id
+	main._refresh_selection()
+	expect(main.firing_range.visible and main.firing_range.get_child_count()==3 and "Arrow Tower" in hud.selection_label.text,"Selecting an arrow tower reveals its range and stats")
+	town._spawn_actor(-1,"hell-ember",19.7,8.5,0)
+	town._combat()
+	main._sync()
+	main.show_strike(town.combat_events.back())
+	var arrow=main.world.get_child(-1)
+	expect(arrow.has_method("pose"),"Automatic shot launches an arrow")
+	if arrow.has_method("pose"):
+		arrow.pose(.5)
+		expect(arrow.position.y < lerpf(arrow.start.y,arrow.end.y,.5),"Projectile arcs above its target")
+		arrow.queue_free()
+	town.actors.pop_back()
+	main.clear_selection()
+	expect(not main.firing_range.visible,"Clearing selection hides firing radius")
+	var gate: Dictionary=town._structure_at(15,10)
+	main.selected_id=gate.id
+	main._refresh_selection()
+	expect(hud.gate_dial.visible and hud.demolition.is_visible_in_tree(),"Own gate exposes compass and dismantle")
+	var distinct:={}
+	for i in range(8):
+		hud.gate_dial.chosen.emit(i)
+		var body=main.bodies[gate.id]
+		distinct[body.sprite.texture.resource_path]=true
+		expect(body.facing==i and hud.gate_dial.facing==i,"Compass sets facing %d"%i)
+	expect(distinct.size()==8,"Separate renders for all octants")
+	hud.demolition.pressed.emit()
+	expect(hud.demolition.text=="Confirm" and gate.hp>0,"First click asks to confirm")
+	hud.demolition.pressed.emit()
+	expect(gate.hp==0 and not hud.gate_dial.visible and not main.bodies.has(gate.id),"Second click frees gate")
+	main.arm_build("gate")
+	event.keycode=KEY_PERIOD
+	var prev:int=main.gate_face
+	main._unhandled_input(event)
+	expect(main.gate_face==(prev+1)%8,"Period rotates gate preview")
+	main.place_build(main.world_to_screen(main._visual_pos(15.5,10.5)))
+	expect(town._structure_at(15,10).get("facing")==main.gate_face,"Placement uses selected direction")
+	main.cancel_build()
+	town.tick=32
+	main._sync()
+	hud.refresh()
+	expect(is_equal_approx(hud.strip_bars[0].value,.4) and is_equal_approx(hud.strip_bars[2].value,.4),"Gold and food progress")
+	expect(is_equal_approx(main.bodies[town._structure_at(11,3).id].production,.4),"Farm meter matches harvest")
+	expect(hud.strip_bars[1].value==0 and hud.strip_rates[1].text=="No mine","No false silver production")
+	town.ore[0]=4
+	hud.refresh()
+	expect(is_equal_approx(hud.strip_bars[1].value,.2) and "8s" in hud.strip_rates[1].text,"Cart departure timer")
+	town.tick=40
+	town._caravans()
+	town.tick=42
+	hud.refresh()
+	var travel: int = main.Catalog.EXPRESS_TRAVEL - (2 if town._kinship(0) else 0)
+	expect(absf(hud.strip_bars[1].value-2.0/travel)<.001 and ("%ds"%(travel-2)) in hud.strip_rates[1].text,"Cart progress and arrival include kinship bonus")
+	town.gold[0]=500
+	town.wave=5
+	town.finish_sites()
+	main.arm_build("district")
+	main.place_build(main.world_to_screen(main._visual_pos(20.5,9.5)))
+	expect(town._structure_at(20,9).get("proto")=="district" and main.armed_build=="","Build a district through main UI")
+	town.finish_sites()
+	main._sync()
+	main.selected_id=town._structure_at(20,9).id
+	main._refresh_selection()
+	expect(hud.demolition.is_visible_in_tree() and "perimeter" in hud.demolition.tooltip_text,"Dismantling warning includes surrounding walls")
+	for style in ["east","europe","islam"]:
+		for i in range(8):
+			expect(main._sprite("facing-%s-%d"%[style,i])!=null,"All gate styles load")
+	main.hud.show_start()
+	main.hud.show_atlas()
+	var atlas = main.hud.atlas
+	var textures := {}
+	for group in range(atlas.GROUPS.size()):
+		atlas.choose_group(group)
+		for page in range(atlas.list.get_child_count()):
+			atlas.choose_page(page)
+			for plate in atlas.tableau.get_children():
+				var texture: Texture2D = plate.get_child(0).get_child(0).texture
+				var key: String = texture.resource_path.get_file().get_basename()
+				textures[key] = true
+				var art: Dictionary = main.artwork[key]
+				var proto := key.split("-")[1]
+				if key.begins_with("ward-"): proto = "district"
+				if key.begins_with("hell-"): proto = key.replace("-", "_")
+				var size: Vector2i = main.game.footprint(proto, Vector2i(8,8)).size
+				expect(art.elevation == 30 and Vector2i(art.footprint[0], art.footprint[1]) == size and texture.get_width() == int(art.pixels[0]), key + " 30 degree art fits the correct footprint")
+	expect(textures.size() == 59, "All 59 battlefield textures in the atlas")
+	atlas.close()
 	print("UI_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)

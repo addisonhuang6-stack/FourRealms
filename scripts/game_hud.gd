@@ -1,5 +1,27 @@
 extends Control
 
+var skin=preload("res://scripts/kingdom_skin.gd").new()
+var court_label: Label
+var court_emblem: TextureRect
+var court_header:HBoxContainer
+var resource_icons:Array[Control]=[]
+var preview_country:=""
+var surfaces: Array[PanelContainer]=[]
+var chip_plates:Array[PanelContainer]=[]
+var command_panel := PanelContainer.new()
+var menu_open := false
+var command_paused := false
+var mode_buttons := {}
+var group_strip := HBoxContainer.new()
+var cost_hint := Label.new()
+var cursor_pos:=Vector2.INF
+var group_buttons: Array[Button]=[]
+const Town = preload("res://scripts/town.gd")
+var gate_dial = preload("res://scripts/gate_dial.gd").new()
+var strip_bars: Array[ProgressBar] = []
+var demolition: Button
+var pending_id := -1
+var confirm_until := 0
 const MiniMap = preload("res://scripts/tactical_map.gd")
 const INK := Color("f1e7d3")
 const MUTED := Color("b8b6a5")
@@ -7,8 +29,17 @@ const GOLD := Color("e7c383")
 const TEAL := Color("7bd8b4")
 const RED := Color("f09a87")
 var host: Node2D
+const S = preload("res://scripts/strategy.gd")
+var council = preload("res://scripts/strategy_board.gd").new()
+var council_button: Button
+var abilities: Array[Button] = []
+var ledger: GridContainer
 var resource_values: Array[Label] = []
+var strip_values: Array[Label] = []
+var strip_rates: Array[Label] = []
+var study_label: Label
 var selected_commands: HBoxContainer
+var staffing: HBoxContainer
 var cancel_button: Button
 var icon_cache: Dictionary = {}
 var time_label: Label
@@ -20,6 +51,8 @@ var shield_label: Label
 var faction_label: Label
 var order_label: Label
 var command_buttons: Array[Button] = []
+var rally_button: Button
+var worker_button: Button
 var event_log_toggle: Button
 var selection_label: Label
 var message_label: Label
@@ -32,6 +65,7 @@ var map: Control
 var pause_button: Button
 var speed_buttons: Array = []
 var modal_scrim: ColorRect
+var atlas: PanelContainer
 var overlay: PanelContainer
 var overlay_box: VBoxContainer
 var council_box: VBoxContainer
@@ -50,6 +84,19 @@ var last_tick = -1
 var last_seat = -1
 var last_log = ""
 var title_label: Label
+const DIRECTIONS := ["NW", "NE", "SW", "SE"]
+var dispatch: PanelContainer
+var dispatch_title: Label
+var dispatch_size: Label
+var dispatch_detail: Label
+var dispatch_status: Label
+var trust_label: Label
+var trust_bar: ProgressBar
+var scout_button: Button
+var volley_button: Button
+var forge_row: HBoxContainer
+var command_hint: Label
+var command_row: HBoxContainer
 
 func _init(main: Node2D = null) -> void:
 	host = main
@@ -60,39 +107,79 @@ func _ready() -> void:
 	var t = Theme.new()
 	t.default_font = host.font
 	t.default_font_size = 15
-	for variant in ["normal","hover","pressed","disabled","focus"]:
-		var s = style(Color("262d36") if variant == "normal" else (Color("333f4d") if variant in ["hover","focus"] else Color("20262d")),6)
-		if variant == "pressed":
-			s.bg_color = Color("494032")
-			s.border_color = GOLD
-		if variant == "focus":
-			s.bg_color = Color.TRANSPARENT
-			s.border_color = GOLD
-			s.set_border_width_all(2)
-		t.set_stylebox(variant,"Button",s)
-	t.set_color("font_color","Button",INK)
-	t.set_color("font_disabled_color","Button",Color("a3acb4"))
+	skin.apply_theme(t)
 	t.set_color("font_color","Label",INK)
 	t.set_color("default_color","RichTextLabel",MUTED)
 	t.set_constant("separation","VBoxContainer",8)
 	t.set_constant("separation","HBoxContainer",8)
 	theme=t
 	build_top()
+	build_resources()
 	build_right()
 	build_left()
 	build_bottom()
 	build_overlay()
+	cost_hint.add_theme_stylebox_override("normal",style(Color("141d25"),9))
+	cost_hint.add_theme_color_override("font_color",GOLD)
+	cost_hint.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	cost_hint.z_index=7
+	cost_hint.hide()
+	add_child(cost_hint)
+	add_child(command_panel)
+	command_panel.hide()
+	command_panel.z_index=12
+	command_panel.set_anchors_preset(Control.PRESET_CENTER)
+	command_panel.offset_left=-539
+	command_panel.offset_top=-311
+	command_panel.offset_right=539
+	command_panel.offset_bottom=311
+	command_panel.add_theme_stylebox_override("panel",style(Color("141d25"),22))
+	council.setup(self)
+	apply_country("frank")
 	show_start()
 	refresh()
 
+func apply_country(country:String)->void:
+	skin.set_country(country)
+	skin.apply_theme(theme)
+	for p in surfaces:
+		var margin:=int(p.get_meta("margin",12))
+		p.add_theme_stylebox_override("panel",skin.plate(margin))
+		skin.decorate(p)
+	for icon in resource_icons:icon.queue_redraw()
+	for p in chip_plates:
+		p.add_theme_stylebox_override("panel", resource_plate(int(p.get_meta("kind"))))
+	for p in [command_panel,council,atlas]:
+		if p==null: continue
+		p.set_meta("crest",true)
+		p.add_theme_stylebox_override("panel",skin.plate(26 if p==atlas else 22))
+		skin.decorate(p)
+	cost_hint.add_theme_stylebox_override("normal",skin.plate(9))
+	court_label.text=host.Catalog.KINGDOM_NAME[country]+"  ·  "+{"frank":"Citadel","byzantine":"Palace","arab":"Alcazar","persian":"Court","ming":"Garrison","sengoku":"Castle"}[country]
+	court_label.add_theme_color_override("font_color",skin.gold)
+	court_emblem.texture=host._sprite(host._structure_key("keep",host.Catalog.MAJOR[country]))
+	faction_label.add_theme_color_override("font_color",skin.accent)
+	court_header.tooltip_text=S.BANNERS[country]
+	court_emblem.tooltip_text=court_header.tooltip_text
+	court_label.tooltip_text=court_header.tooltip_text
+	court_label.mouse_filter=Control.MOUSE_FILTER_PASS
+	var east:=country in ["sengoku","ming"]
+	var center:=country in ["arab","persian","byzantine"]
+	court_header.move_child(court_emblem,1 if east else 0)
+	court_header.alignment=BoxContainer.ALIGNMENT_CENTER
+	for label_node in [court_label,faction_label]:
+		label_node.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER if center else (HORIZONTAL_ALIGNMENT_RIGHT if east else HORIZONTAL_ALIGNMENT_LEFT)
+	court_label.add_theme_font_size_override("font_size",19 if country=="byzantine" else 21)
+	if card_box!=null: show_tab(current_tab)
+
 func style(color: Color, margin: int = 12) -> StyleBoxFlat:
-	var s = StyleBoxFlat.new();s.bg_color=color
-	s.set_corner_radius_all(4);s.set_content_margin_all(margin)
-	s.border_color=Color("46515c");s.set_border_width_all(1)
+	var s:StyleBoxFlat=skin.plate(margin,1)
+	s.bg_color=skin.base.lerp(color,.29)
 	return s
 
 func panel(anchor: int, left: float, top: float, right: float, bottom: float) -> PanelContainer:
 	var p = PanelContainer.new();p.add_theme_stylebox_override("panel",style(Color("191e25f7")))
+	surfaces.append(p)
 	add_child(p);p.set_anchors_preset(anchor);p.offset_left=left;p.offset_top=top;p.offset_right=right;p.offset_bottom=bottom
 	return p
 
@@ -112,7 +199,7 @@ func build_top() -> void:
 	var panel_top := panel(Control.PRESET_TOP_LEFT, 14, 12, 422, 62)
 	var row := HBoxContainer.new()
 	panel_top.add_child(row)
-	pause_button = button("Pause  Space", host.toggle_pause)
+	pause_button = button("Pause   `", host.toggle_pause)
 	row.add_child(pause_button)
 	for pace in [1, 2, 4]:
 		var pace_button := button("%d×" % pace, func(): host.speed = float(pace); host.paused = false)
@@ -120,15 +207,126 @@ func build_top() -> void:
 		row.add_child(pace_button)
 		speed_buttons.append(pace_button)
 	row.add_child(button("Menu", show_menu))
-	row.add_child(button("Keep  H", func(): host._focus_keep(0)))
+	row.add_child(button("Keep", func(): host._focus_keep(0)))
+
+func build_resources() -> void:
+	var strip := panel(Control.PRESET_TOP_WIDE, 436, 8, -376, 78)
+	strip.set_meta("margin",8)
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.add_theme_constant_override("separation", 8)
+	strip.add_child(row)
+	var chips := [
+		["GOLD", Color("e7c383"), Color("3a3018")],
+		["SILVER", Color("d5e2ea"), Color("243038")],
+		["FOOD", Color("b6e38a"), Color("1c3324")],
+		["PEOPLE", Color("7bd8b4"), Color("16343a")],
+	]
+	for entry in chips:
+		var chip := PanelContainer.new()
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.set_meta("kind", chip_plates.size())
+		chip_plates.append(chip)
+		chip.add_theme_stylebox_override("panel", resource_plate(int(chip.get_meta("kind"))))
+		row.add_child(chip)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 0)
+		chip.add_child(box)
+		var head:=HBoxContainer.new()
+		head.add_theme_constant_override("separation",6)
+		box.add_child(head)
+		var icon:=Control.new()
+		icon.custom_minimum_size=Vector2(40,42)
+		icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		icon.draw.connect(skin.token.bind(icon,resource_icons.size()))
+		resource_icons.append(icon)
+		head.add_child(icon)
+		var figures:=VBoxContainer.new()
+		figures.add_theme_constant_override("separation",-3)
+		head.add_child(figures)
+		figures.add_child(label(entry[0], 12, entry[1]))
+		var value := label("0", 23, Color.WHITE)
+		figures.add_child(value)
+		strip_values.append(value)
+		var rate := label("", 13, entry[1])
+		box.add_child(rate)
+		strip_rates.append(rate)
+		var meter := ProgressBar.new()
+		meter.show_percentage=false
+		meter.custom_minimum_size.y=5
+		meter.max_value=1.0
+		meter.step=.001
+		for part in ["fill","background"]:
+			var skin := StyleBoxFlat.new()
+			skin.bg_color=entry[1] if part=="fill" else Color("0c161d")
+			skin.set_corner_radius_all(2)
+			meter.add_theme_stylebox_override(part,skin)
+		box.add_child(meter)
+		strip_bars.append(meter)
+		chip.tooltip_text=["Next harvest before payroll. Gold upkeep is paid every minute.","Mine → ore → cart → silver. The timer follows the next delivery.","Next harvest before feeding the population. Food upkeep is paid every minute.","Population used and housing capacity."][strip_bars.size()-1]
+
+func resource_plate(kind: int) -> StyleBoxFlat:
+	var plate := skin.plate(6, 1)
+	plate.bg_color = skin.base
+	plate.border_color = skin.rim
+	match kind:
+		0:
+			plate.set_corner_radius_all(1)
+			plate.border_width_top = 2
+			plate.border_width_bottom = 7
+			plate.border_width_left = 2
+			plate.border_width_right = 2
+		1:
+			plate.set_corner_radius_all(0)
+			plate.corner_radius_top_left = 3
+			plate.corner_radius_bottom_right = 16
+			plate.border_width_left = 6
+			plate.border_width_top = 2
+			plate.border_width_right = 2
+			plate.border_width_bottom = 2
+		2:
+			plate.set_corner_radius_all(18)
+			plate.border_width_top = 5
+			plate.border_width_bottom = 1
+			plate.border_width_left = 2
+			plate.border_width_right = 2
+		_:
+			plate.corner_radius_top_left = 16
+			plate.corner_radius_top_right = 16
+			plate.corner_radius_bottom_left = 3
+			plate.corner_radius_bottom_right = 3
+			plate.border_width_left = 5
+			plate.border_width_right = 5
+			plate.border_width_top = 2
+			plate.border_width_bottom = 2
+	return plate
 
 func build_right() -> void:
-	var p = panel(Control.PRESET_RIGHT_WIDE,-364,12,-12,-12)
+	var p = panel(Control.PRESET_RIGHT_WIDE,-364,68,-12,-12)
+	p.set_meta("crest",true)
 	var box = VBoxContainer.new();p.add_child(box)
-	box.add_child(label("Four Realms", 24, GOLD))
-	faction_label = label("", 15, MUTED)
-	box.add_child(faction_label)
-	var ledger := GridContainer.new()
+	box.add_theme_constant_override("separation",6)
+	var heading:=HBoxContainer.new()
+	court_header=heading
+	box.add_child(heading)
+	court_emblem=TextureRect.new()
+	court_emblem.custom_minimum_size=Vector2(63,58)
+	court_emblem.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	court_emblem.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	court_emblem.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	heading.add_child(court_emblem)
+	var titles:=VBoxContainer.new()
+	titles.add_theme_constant_override("separation",1)
+	titles.alignment=BoxContainer.ALIGNMENT_CENTER
+	heading.add_child(titles)
+	court_label=label("",22,GOLD)
+	var font:=SystemFont.new()
+	font.font_names=PackedStringArray(["Georgia","Palatino","Times New Roman","Liberation Serif"])
+	court_label.add_theme_font_override("font",font)
+	titles.add_child(court_label)
+	faction_label = label("", 13, MUTED)
+	titles.add_child(faction_label)
+	ledger = GridContainer.new()
 	ledger.columns = 4
 	box.add_child(ledger)
 	for entry in [["Gold", GOLD], ["Silver", Color("c5d3dc")], ["Food", Color("9ed36a")], ["Pop", TEAL]]:
@@ -136,12 +334,25 @@ func build_right() -> void:
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cell.add_theme_constant_override("separation", 1)
 		ledger.add_child(cell)
-		cell.add_child(label(entry[0], 12, entry[1]))
-		var value := label("", 19)
+		cell.add_child(label(entry[0], 15, entry[1]))
+		var value := label("", 24, entry[1])
 		cell.add_child(value)
 		resource_values.append(value)
-	economy_label = wrapped_label("", 12, MUTED)
+	council_button = button("War Council   C",council.open)
+	box.add_child(council_button)
+	var skills := HBoxContainer.new()
+	skills.add_theme_constant_override("separation",4)
+	box.add_child(skills)
+	for i in range(3):
+		var skill := button("",activate.bind(i))
+		skill.add_theme_font_size_override("font_size",14)
+		skill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		abilities.append(skill)
+		skills.add_child(skill)
+	economy_label = wrapped_label("", 14, INK)
 	box.add_child(economy_label)
+	study_label = label("", 15, TEAL)
+	box.add_child(study_label)
 	var wave := HBoxContainer.new()
 	box.add_child(wave)
 	time_label = label("", 18, GOLD)
@@ -161,13 +372,26 @@ func build_right() -> void:
 		command.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(command)
 		command_buttons.append(command)
+	worker_button = button("Workers  I", func(): host.controls.leave_mode(); host.select_worker())
+	worker_button.tooltip_text = "Cycle workers, idle first (I). Shift + I selects all. Right-click a farm, mine or site."
+	worker_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(worker_button)
+	for pair in [["repair","Fix K","Repair · 2 gold for 20 HP per second"],["sell","Sell L","Sell · recover gold from a building"]]:
+		var tool=button(pair[1],func(): host.controls.toggle(pair[0]))
+		tool.add_theme_font_size_override("font_size",13)
+		tool.custom_minimum_size.x=53
+		tool.tooltip_text=pair[2]
+		mode_buttons[pair[0]]=tool
+		row.add_child(tool)
 	order_label = label("", 13, MUTED)
 	box.add_child(order_label)
-	var rally = button("Ask Allies to March",func():host.issue("rally",{},"Allies asked to attack. They still have to raise the army."))
-	rally.tooltip_text="Computer kingdoms march their own roads and prepare silver siege units.";box.add_child(rally)
-	var tabs = GridContainer.new();tabs.columns=4;box.add_child(tabs)
-	for pair in [["civil","Town","B"],["military","Forts","N"],["soldiers","Army","V"],["navy","Navy","M"]]:
-		var b = button("%s  %s" % [pair[1], pair[2]], func(): show_tab(str(pair[0])))
+	rally_button = button("Ask Allies to March",func():host.issue("rally",{},"Allies asked to attack. They still have to raise the army."))
+	rally_button.tooltip_text="Computer kingdoms march their own roads and prepare silver siege units.";box.add_child(rally_button)
+	var tabs = GridContainer.new();tabs.columns=3;tabs.add_theme_constant_override("h_separation",3);box.add_child(tabs)
+	for pair in [["civil","Town","Q"],["military","Forts","W"],["soldiers","Troops","E"],["bows","Bows","⇧W"],["mounted","Horse","R"],["tech","Tech","V"],["navy","Navy","O"]]:
+		var b = button("%s %s" % [pair[1], pair[2]], func(): host.controls.page(str(pair[0])))
+		b.add_theme_font_size_override("font_size",12)
+		b.tooltip_text={"Troops":"Infantry, archers and villagers","Bows":"Archers and ranged troops · Shift + W","Horse":"Cavalry and mobile siege engines","Town":"Press Q again to cycle affordable buildings.","Forts":"Press W again to cycle defenses."}.get(pair[1],pair[1])
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tabs.add_child(b);tab_buttons[pair[0]]=b
 	var scroll = ScrollContainer.new();scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;box.add_child(scroll)
 	card_box=VBoxContainer.new();card_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(card_box)
@@ -186,6 +410,41 @@ func build_right() -> void:
 		var b = button(str(pair[1]),func():traitor_order(str(pair[0])));secrets.add_child(b);secret_buttons[pair[0]]=b
 	show_tab("civil")
 
+func activate(branch: int) -> void:
+	var g = host.game
+	if not g.survival or modal_scrim.visible or host.view_seat != 0: return
+	if g.campaign.ranks[branch] == 0:
+		council.open()
+		return
+	var why: String = g.order(0,"ability",{"branch":branch,"ids":host.selected_units})
+	notify(g.campaign.last_action if why.is_empty() else why, not why.is_empty())
+	host._sync()
+	refresh()
+
+func refresh_council(g) -> void:
+	ledger.visible = not g.survival
+	permission_box.visible = not g.survival
+	council_button.visible = g.survival
+	abilities[0].get_parent().visible = g.survival
+	if not g.survival: return
+	var points := S.points(g)
+	var pending: int = g.campaign.events.size()
+	council_button.text = "War Council   C" + ("    +%d" % points if points else "") + ("    ·    Event" if pending else "")
+	council_button.modulate = GOLD if points + pending > 0 else Color.WHITE
+	council_button.disabled = host.view_seat != 0 or not g.winner.is_empty()
+	for i in range(3):
+		var b := abilities[i]
+		var rank: int = g.campaign.ranks[i]
+		var remaining: int = g.campaign.ready[i] - g.tick
+		var active: int = g.campaign.brace - g.tick if i == 1 else 0
+		b.text = S.KEYS[i] + "  " + ("Up %ds" % active if active > 0 and remaining > 0 else ("%ds" % remaining if remaining > 0 else S.SKILLS[i]))
+		b.disabled = council_button.disabled or rank == 0 or remaining > 0
+		b.modulate = Color(S.COLORS[i]) if rank else Color.WHITE
+		b.tooltip_text = "Unlock " + S.NAMES[i] + " in the War Council." if rank == 0 else S.RANKS[i][0][1]
+		if rank > 0 and i == 0: b.tooltip_text += " Select a squad first or clear selection to command all soldiers. Shift+Q recalls the squad when at least half are deployed."
+		if rank > 0 and i == 1: b.tooltip_text = "Halve damage to buildings for 18s. Reloads in 60s." if rank < 5 else "Halve damage to buildings and double tower damage for 18s. Reloads in 40s."
+		if rank > 0 and i == 2: b.tooltip_text = "Hire two soldiers for %d gold and 20 food. Needs 2 free population. Reloads in %ds." % [30 if rank >= 4 else 45,25 if rank >= 5 else 45]
+
 func build_left() -> void:
 	var objective := panel(Control.PRESET_TOP_LEFT, 14, 80, 282, 158)
 	var box := VBoxContainer.new()
@@ -196,30 +455,180 @@ func build_left() -> void:
 	var cb := HBoxContainer.new()
 	countries.add_child(cb)
 	for seat in range(4):
-		var seat_button := button(host.Catalog.SEAT_NAME[seat], func():
-			host.clear_selection()
-			host.view_seat = seat
-			host._focus_keep(seat)
-			show_tab(current_tab)
+		var seat_button := button(DIRECTIONS[seat], func():
+			host.look_at_seat(seat)
 			refresh()
 		)
 		seat_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cb.add_child(seat_button)
 		country_buttons.append(seat_button)
-	var mp = panel(Control.PRESET_BOTTOM_LEFT,12,-260,248,-12)
+	build_dispatch()
+	var mp = panel(Control.PRESET_BOTTOM_LEFT,12,-272,248,-12)
 	var mb = VBoxContainer.new();mp.add_child(mb)
 	mb.add_child(label("Tactical map · click to look",12,MUTED));map=MiniMap.new();map.setup(host);mb.add_child(map)
 
+func build_dispatch() -> void:
+	dispatch = panel(Control.PRESET_TOP_LEFT, 14, 240, 282, 245)
+	dispatch.set_meta("dispatch",true)
+	dispatch.minimum_size_changed.connect(func():
+		dispatch.size.y = dispatch.get_combined_minimum_size().y
+	)
+	var box := VBoxContainer.new()
+	dispatch.add_child(box)
+	var serif:=SystemFont.new()
+	serif.font_names=PackedStringArray(["Georgia","Palatino","Liberation Serif"])
+	dispatch_title = label("", 14, Color("733e23"))
+	dispatch_title.add_theme_font_override("font",serif)
+	box.add_child(dispatch_title)
+	trust_label = label("", 13)
+	trust_label.tooltip_text = "False estimate −%d. Honest report +%d. Below %d, kingdoms ignore unverified numbers. Scouts always override them." % [host.Catalog.TRUST_LOSS, host.Catalog.TRUST_GAIN, host.Catalog.TRUST_MIN]
+	trust_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.add_child(trust_label)
+	trust_bar = ProgressBar.new()
+	trust_bar.show_percentage = false
+	trust_bar.custom_minimum_size.y = 5
+	trust_bar.add_theme_stylebox_override("fill", style(Color.WHITE, 0))
+	trust_bar.add_theme_stylebox_override("background", style(Color("36434b"), 0))
+	box.add_child(trust_bar)
+	dispatch_size = label("", 23,Color("341d12"))
+	dispatch_size.add_theme_font_override("font",serif)
+	box.add_child(dispatch_size)
+	dispatch_detail = wrapped_label("", 14, Color("46301f"))
+	box.add_child(dispatch_detail)
+	dispatch_status = wrapped_label("", 14)
+	box.add_child(dispatch_status)
+	scout_button = button("Send scouts · %d gold" % host.Catalog.SCOUT_GOLD, func():
+		host.issue("scout", {}, "Scouts checked the numbers for every kingdom.")
+	)
+	scout_button.tooltip_text = "Reveal the exact count and secure this dispatch against changes."
+	box.add_child(scout_button)
+	forge_row = HBoxContainer.new()
+	box.add_child(forge_row)
+	for i in range(host.Catalog.REPORT_SIZES.size()):
+		var choice := button(host.Catalog.REPORT_SIZES[i], func():
+			host.issue("traitor", {"action": "report", "size": i}, "Dispatch sent to all three rivals.")
+		)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.tooltip_text = "Send this estimate once. It changes how many soldiers the rivals aim to train."
+		forge_row.add_child(choice)
+	command_hint = wrapped_label("", 14, Color("772115"))
+	box.add_child(command_hint)
+	# Hidden labels can start with zero width. Measure them at the panel's inner width.
+	for line: Label in [dispatch_detail, dispatch_status, command_hint]:
+		line.custom_minimum_size.x = 240
+	command_row = HBoxContainer.new()
+	box.add_child(command_row)
+	volley_button = button("Call allied volley", func():
+		host.issue("volley", {}, "Archers cover your keep for %d seconds." % host.Catalog.VOLLEY_DURATION)
+	)
+	volley_button.tooltip_text = "Each loyal ally deals %d damage every 4s for %ds to the nearest %d enemies within %d tiles of your keep. Reloads in %ds." % [host.Catalog.VOLLEY_DAMAGE, host.Catalog.VOLLEY_DURATION, host.Catalog.VOLLEY_TARGETS, host.Catalog.VOLLEY_RANGE, host.Catalog.VOLLEY_RELOAD]
+	box.add_child(volley_button)
+	for lane in range(1, 4):
+		var aim := button(DIRECTIONS[lane], func():
+			host.issue("traitor", {"action": "command", "lane": lane}, "Army ordered to attack %s." % host.Catalog.SEAT_NAME[lane])
+		)
+		aim.add_theme_font_size_override("font_size", 13)
+		aim.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		aim.tooltip_text = "Send all invaders, including reinforcements, to %s." % host.Catalog.SEAT_NAME[lane]
+		command_row.add_child(aim)
+
+func refresh_dispatch(g: RefCounted) -> void:
+	var insider: bool = g.traitor == 0
+	var report: Dictionary = g.wave_report(0)
+	var upcoming := not report.is_empty()
+	trust_label.visible = upcoming
+	trust_bar.visible = upcoming
+	var confident: bool = g.trusts_dispatch()
+	trust_bar.value = g.dispatch_trust
+	trust_bar.modulate = TEAL if confident else RED
+	trust_label.modulate = Color("125c53") if confident else Color("8c291b")
+	trust_label.text = "Trust %d/100  ·  %s" % [g.dispatch_trust, "Reports trusted" if confident else "Reports ignored"]
+	var can_send: bool = upcoming and insider and not g.revealed and g.reported_size < 0 and not g.report_verified
+	forge_row.visible = can_send
+	scout_button.visible = upcoming and not insider and not g.report_verified
+	scout_button.disabled = g.gold[0] < host.Catalog.SCOUT_GOLD or not g.winner.is_empty()
+	dispatch_status.visible = upcoming
+	if upcoming:
+		var sizes: Array = host.Catalog.REPORT_SIZES
+		dispatch_title.text = "DISPATCH  /  WAVE %02d" % report["number"]
+		dispatch_size.text = "%s force" % sizes[report["public_size"]]
+		var debut := str(report["debut"])
+		var heading := str(report["theme"])
+		if not debut.is_empty():
+			heading = "New · " + str(host.Catalog.UNITS[debut]["name"])
+		dispatch_detail.text = "%s\n%s" % [heading, report["tip"]]
+		if report.get("bearing","")!="": dispatch_title.text+=" · "+report.bearing
+		dispatch_status.modulate = Color("7a3e15")
+		if insider:
+			var action := "Send an estimate" if can_send else "Sent · rivals aim for %d troops" % g._defense_goal(1)
+			if not confident:
+				action = "Tell the truth to regain trust" if can_send else "Rivals ignore the estimate"
+			dispatch_status.text = "Actual force · %d (%s)\n%s" % [report["count"], sizes[report["actual_size"]], action]
+		elif report["verified"]:
+			var fake: bool = report["actual_size"] != report["public_size"]
+			dispatch_status.modulate = Color("832719") if fake else Color("165843")
+			dispatch_status.text = "%s · %d enemies" % ["False report" if fake else "Confirmed", report["count"]]
+			dispatch_size.text = "%s force" % sizes[report["actual_size"]]
+		else:
+			dispatch_status.text = "Unverified · may be forged" if confident else "Unreliable · scouts can verify"
+	else:
+		dispatch_title.text = "FINAL WAVE"
+		dispatch_size.text = "%d invaders left" % g.remaining_invaders()
+		dispatch_detail.text = "Tidelord · strikes faster at half health. Intercept with spears."
+	command_hint.visible = insider or g.army_target >= 0 or (g.wave == host.Catalog.COMMAND_WAVE - 1 and not g.revealed)
+	command_row.visible = g.can_command(0)
+	volley_button.visible = not insider and g.wave >= host.Catalog.COMMAND_WAVE
+	if volley_button.visible:
+		var allies: int = g.supporting_allies(0)
+		var wait: int = g.volley_ready[0] - g.tick
+		var active: int = wait - host.Catalog.VOLLEY_RELOAD + host.Catalog.VOLLEY_DURATION
+		volley_button.disabled = allies == 0 or wait > 0 or not g.winner.is_empty()
+		volley_button.text = "Call volley · %d allies" % allies if allies != 1 else "Call volley · 1 ally"
+		if wait > 0: volley_button.text = "Cover fire · %ds" % active if active > 0 else "Reloading · %ds" % wait
+	if not insider:
+		command_hint.text = "All forces target your keep!" if g.army_target == 0 else "Wave 21 · the traitor takes command."
+	elif not command_row.visible:
+		command_hint.text = "Army command unlocks on wave 21."
+	else:
+		command_hint.text = "Send all invaders to a keep" if g.army_target < 0 else "Army target · %s" % host.Catalog.SEAT_NAME[g.army_target]
+		for i in range(3):
+			var aim: Button = command_row.get_child(i)
+			var keep: Dictionary = g._keep(i + 1)
+			var hp := int(100.0 * float(keep["hp"]) / float(keep["max_hp"]))
+			aim.text = "%s %d%%" % [DIRECTIONS[i + 1], hp] if not g.fallen[i + 1] else DIRECTIONS[i + 1] + " ×"
+			aim.disabled = g.fallen[i + 1] or g.army_target == i + 1
+			aim.modulate = GOLD if g.army_target == i + 1 else Color.WHITE
+
 func build_bottom() -> void:
-	var p = panel(Control.PRESET_BOTTOM_WIDE,270,-134,-362,-12)
+	var p = panel(Control.PRESET_BOTTOM_WIDE,270,-146,-362,-12)
 	var row = HBoxContainer.new();p.add_child(row)
 	var left = VBoxContainer.new();left.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(left)
 	selection_label=wrapped_label("Select a unit or building to see its status",14);left.add_child(selection_label)
 	message_label=wrapped_label("",13,TEAL);left.add_child(message_label)
 	selected_commands = HBoxContainer.new();left.add_child(selected_commands)
 	var commands := selected_commands
-	commands.add_child(button("Hold  X",func():host.command_selected("defend")))
-	commands.add_child(button("Clear  Esc",host.clear_selection))
+	commands.add_theme_constant_override("separation",4)
+	for pair in [["stop","Stop  S"],["guard","Guard  G"],["deploy","Deploy  D"],["scatter","Scatter  X"]]:
+		commands.add_child(button(pair[1],func():host.controls.squad_action(pair[0])))
+	commands.add_child(button("Route  Z",func():host.controls.toggle("route")))
+	commands.add_child(button("Auto  A",func():host.command_selected("defend")))
+	for b in commands.get_children(): b.add_theme_font_size_override("font_size",13)
+	staffing = HBoxContainer.new()
+	left.add_child(staffing)
+	staffing.add_child(button("+ Worker", func(): host.issue("staff", {"target": host.selected_id, "add": true}, "Worker assigned.")))
+	staffing.add_child(button("− Worker", func(): host.issue("staff", {"target": host.selected_id, "add": false}, "Worker released. Press I to select.")))
+	staffing.get_child(0).tooltip_text = "Send an idle worker or transfer the nearest automatic gatherer."
+	staffing.get_child(1).tooltip_text = "Leave one worker idle here. Select them and press A to resume automatic work."
+	demolition=button("Dismantle",_dismantle)
+	staffing.add_child(demolition)
+	add_child(gate_dial)
+	gate_dial.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	gate_dial.offset_left=-526
+	gate_dial.offset_top=-302
+	gate_dial.offset_right=-382
+	gate_dial.offset_bottom=-158
+	gate_dial.chosen.connect(host.set_gate_face)
+	gate_dial.hide()
 	cancel_button = button("Cancel Build  Esc", host.cancel_build)
 	left.add_child(cancel_button)
 	event_label=RichTextLabel.new();event_label.bbcode_enabled=false;event_label.custom_minimum_size.x=260;event_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;event_label.scroll_following=true;event_label.add_theme_font_size_override("normal_font_size",12);row.add_child(event_label)
@@ -232,14 +641,71 @@ func build_bottom() -> void:
 		event_label.visible = not event_label.visible
 		event_log_toggle.text = "Hide Log" if event_label.visible else "Show Log"
 	)
-	log_column.add_child(event_log_toggle)
-	log_column.move_child(event_log_toggle, 0)
+	var actions:=HBoxContainer.new()
+	log_column.add_child(actions)
+	log_column.move_child(actions,0)
+	event_log_toggle.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	actions.add_child(event_log_toggle)
+	var guide:=button("Commands   Tab",open_commands)
+	guide.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	actions.add_child(guide)
+	add_child(group_strip)
+	group_strip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	group_strip.offset_left=270
+	group_strip.offset_top=-190
+	group_strip.offset_right=785
+	group_strip.offset_bottom=-155
+	group_strip.alignment=BoxContainer.ALIGNMENT_BEGIN
+	group_strip.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	for i in range(10):
+		var slot: int=(i+1)%10
+		var group:=button(str(slot),func():host.controls.group(slot,false,false,false))
+		group.custom_minimum_size.x=46
+		group.hide()
+		group_buttons.append(group)
+		group_strip.add_child(group)
 	council_box=VBoxContainer.new()
 	var cp = panel(Control.PRESET_CENTER_TOP,-300,98,300,205);cp.add_child(council_box);cp.name="Council";cp.visible=false
 	council_title=label("",17,GOLD);council_box.add_child(council_title)
 	var votes = HBoxContainer.new();council_box.add_child(votes)
 	for seat in range(4):
 		var b = button(host.Catalog.SEAT_NAME[seat],func():host.issue("vote",{"target":seat},"Vote cast. You can change it before the council ends."));votes.add_child(b);vote_buttons.append(b)
+
+func _dismantle() -> void:
+	var site: Dictionary=host.entity(host.selected_id)
+	if site.is_empty() or not demolition.is_visible_in_tree(): return
+	if pending_id!=host.selected_id or Time.get_ticks_msec()>confirm_until:
+		pending_id=host.selected_id
+		confirm_until=Time.get_ticks_msec()+4000
+		notify("Confirm within 4s. " + demolition.tooltip_text,true)
+		refresh()
+		return
+	pending_id=-1
+	host.issue("demolish",{"id":site.id},"Dismantled · %d gold returned." % Town.reclaim(site))
+	if host.entity(site.id).is_empty(): host.clear_selection()
+
+func _town_controls(g, site: Dictionary) -> void:
+	var own: bool = g.survival and host.view_seat==0 and host.armed_build.is_empty() and site.get("owner")==0 and site.get("kind")=="structure" and site.get("hp",0)>0
+	if own and site.proto=="tower" and site.built:
+		var stats: Dictionary=g.tower_stats(0,Vector2i(site.x,site.y))
+		var fire := "Ready" if site.cooldown<=0 else "Reloading %ds" % site.cooldown
+		selection_label.text="Arrow Tower · %d/%d HP · %s\nAuto-fire · %d damage every %ds · %.1f tiles" % [site.hp,site.max_hp,fire,stats.damage,stats.period,stats.reach]
+	var turn: bool = own and site.proto=="gate"
+	gate_dial.visible = g.survival and host.view_seat==0 and (host.armed_build=="gate" or turn) and not modal_scrim.visible
+	if gate_dial.visible:
+		var face: int = int(site.get("facing",5)) if turn else host.gate_face
+		gate_dial.sync(face,host._sprite("facing-%s-%d"%[host.Catalog.MAJOR[g.kingdoms[0]],face]))
+		if turn and site.built:
+			selection_label.text = "Gate · %s · %d / %d HP\nPick an arrow or press , / . to rotate." % [Town.FACES[face],site.hp,site.max_hp]
+	for i in range(2): staffing.get_child(i).visible=staffing.visible
+	demolition.visible = own and site.proto!="keep"
+	staffing.visible = staffing.visible or demolition.visible
+	if not demolition.visible or pending_id!=host.selected_id or Time.get_ticks_msec()>confirm_until:
+		pending_id=-1
+	if demolition.visible:
+		demolition.text = "Confirm" if pending_id>=0 else "Dismantle"
+		demolition.modulate = RED if pending_id>=0 else Color.WHITE
+		demolition.tooltip_text = ("Remove hall and its perimeter. " if site.proto=="district" else "Remove %s. " % host.Catalog.BUILDINGS[site.proto].name) + "Refund %d gold." % Town.reclaim(site)
 
 func show_tab(id: String) -> void:
 	if current_tab != id and not host.armed_build.is_empty():
@@ -251,23 +717,43 @@ func show_tab(id: String) -> void:
 	for key in tab_buttons:
 		var tab_button: Button = tab_buttons[key]
 		if key == id:
-			var active := style(Color("3a4656"), 6)
+			var active := style(skin.rim, 6)
 			active.border_color = GOLD
 			tab_button.add_theme_stylebox_override("normal", active)
 		else:
 			tab_button.remove_theme_stylebox_override("normal")
+	if id == "tech":
+		_fill_tech()
+		return
 	var ids: Array=[]
 	var building_tab := id in ["civil", "military"]
 	if building_tab:ids=host.Catalog.CIVIL if id=="civil" else host.Catalog.MILITARY
 	else:
 		if id=="navy":ids.append("dock")
-		for proto in host._unit_ids(id=="navy"):ids.append(proto)
+		for proto in host._unit_ids(id=="navy"):
+			var mounted: bool=host.Catalog.has_tag(proto,"cavalry") or host.Catalog.has_tag(proto,"siege")
+			if id=="mounted" and not mounted: continue
+			if id=="soldiers" and mounted: continue
+			if id=="bows" and not host.Catalog.has_tag(proto,"ranged"): continue
+			ids.append(proto)
+		if id in ["soldiers","bows"] and "archer" in ids:
+			ids.erase("archer")
+			ids.insert(0,"archer")
+	var hidden_buildings := {"store": true, "smith": true, "siege": true, "dock": true}
+	var hidden_units := {"sapper": true, "sig-persian-ballista": true}
 	for proto in ids:
+		if proto=="district" and not host.game.survival: continue
+		if host.game.survival and building_tab and hidden_buildings.has(str(proto)):
+			continue
+		if host.game.survival and not building_tab and hidden_units.has(str(proto)):
+			continue
+		if host.game.survival and str(proto) in host.Catalog.UNITS and host.Catalog.has_tag(str(proto), "navy"):
+			continue
 		var is_build: bool = building_tab or (id == "navy" and proto == "dock")
 		var spec: Dictionary=host.Catalog.BUILDINGS[proto] if is_build else host.Catalog.UNITS[proto]
 		var card = button("",func():host.arm_build(proto) if is_build else host.train_unit(proto))
 		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.custom_minimum_size.y = 60
+		card.custom_minimum_size.y = 60 if is_build else 65
 		card.clip_text = true
 		card.add_theme_color_override("font_color", Color.TRANSPARENT)
 		card.add_theme_color_override("font_disabled_color", Color.TRANSPARENT)
@@ -283,11 +769,24 @@ func show_tab(id: String) -> void:
 		layout.offset_right = -12
 		var portrait := TextureRect.new()
 		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		portrait.custom_minimum_size = Vector2(47, 0)
+		portrait.custom_minimum_size = Vector2(47 if is_build else 53, 0)
+		portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		portrait.texture = card_icon(proto, is_build)
-		layout.add_child(portrait)
+		if is_build: portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		var frame:=Control.new()
+		frame.custom_minimum_size.x=55
+		frame.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		frame.draw.connect(skin.portrait.bind(frame))
+		layout.add_child(frame)
+		portrait.custom_minimum_size.x=0
+		frame.add_child(portrait)
+		portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		portrait.offset_top=5
+		portrait.offset_bottom=-5
+		portrait.offset_left=4
+		portrait.offset_right=-4
 		var details := VBoxContainer.new()
 		details.alignment = BoxContainer.ALIGNMENT_CENTER
 		details.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -313,19 +812,124 @@ func card_icon(proto: String, is_building: bool) -> Texture2D:
 	var path: String
 	if is_building:
 		var kingdom: String = host.game.kingdoms[host.view_seat]
-		path = host._structure_key(proto, host.Catalog.MAJOR[kingdom])
-	else:
-		path = host._unit_key(proto)
-	var key := path
-	var icon_path := "res://assets/ui/" + key + ".png"
-	if not icon_cache.has(key) and ResourceLoader.exists(icon_path):
-		icon_cache[key] = load(icon_path)
-	return icon_cache.get(key) as Texture2D
+		return host._sprite(host._structure_key(proto, host.Catalog.MAJOR[kingdom]))
+	path = host._unit_key(proto)
+	if not icon_cache.has(path):
+		var info:Dictionary=host.artwork[path]
+		var side:int=info["size"]
+		var frame:Array=info.bounds[3]
+		var crop:=Rect2(frame[0],3*side+frame[1],frame[2]-frame[0],frame[3]-frame[1]).grow(3)
+		var tile:=AtlasTexture.new()
+		tile.atlas=host._sprite(path)
+		tile.region=crop
+		tile.filter_clip=true
+		icon_cache[path]=tile
+	return icon_cache[path]
 
 func describe_build(proto: String) -> String:
-	return {"house":"Pop cap +6","farm":"+12 food a minute, +6 per peasant · grass","gold":"+%d gold a minute, +6 per peasant"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute, +2 per peasant · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 4 sec · range 4.5","wall":"Blocks ground troops","corner":"Wall corner","gate":"Wall gate","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
+	var g = host.game
+	var seat: int = host.view_seat
+	if g.survival:
+		var rank: int = g.campaign.ranks[1] if seat == 0 else 0
+		match proto:
+			"house": return "Pop cap +8" if g.kingdoms[seat] == "sengoku" else "Pop cap +6"
+			"market": return "+%d gold / min" % (g.market_yield(seat)*g.production_scale())
+			"farm": return "+%d food / min, +%d per worker · grass" % [g._farm_food(seat,0)*g.production_scale(),(g._farm_food(seat,1)-g._farm_food(seat,0))*g.production_scale()]
+			"gold": return "+%d gold / min, +%d per worker" % [g._mine_gold(seat,0)*g.production_scale(),(g._mine_gold(seat,1)-g._mine_gold(seat,0))*g.production_scale()]
+			"silver": return "12 ore / min · carts every 10s"
+			"range": return "Wardens · archery upgrades" if g.kingdoms[seat]!="ming" else "Crossbows · Wardens · upgrades"
+			"gate": return "8 directions · , and . rotate"
+			"district": return "2 gates · 2 towers · build houses"
+			"wall","corner": return "Nearby archers gain +%d range" % (2 if rank >= 3 else 1)
+			"tower":
+				var stats: Dictionary=g.tower_stats(seat,Vector2i(-1,-1))
+				return "%d damage / %ds · range %.1f" % [stats.damage,stats.period,stats.reach]
+	return {"house":"Pop cap +6","farm":"+12 food a minute, +6 per peasant · grass","gold":"+%d gold a minute, +6 per peasant"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute, +2 per peasant · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 3 sec · range 4.5","wall":"Palisade. A peasant walks over and raises it","corner":"Stone pier where palisades meet","gate":"Stone gatehouse","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
+
+func _start_study(id: String) -> void:
+	host.issue("research", {"id": id}, "Study started.")
+
+func _fill_tech() -> void:
+	for branch in host.Catalog.TECH_BRANCHES:
+		card_box.add_child(label(str(branch["title"]), 15, GOLD))
+		for tech_id in branch["ids"]:
+			var picked := str(tech_id)
+			var spec: Dictionary = host.Catalog.TECHS[picked]
+			var card := button("", _start_study.bind(picked))
+			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			card.custom_minimum_size.y = 52
+			card.clip_text = true
+			card_box.add_child(card)
+			var details := VBoxContainer.new()
+			details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			details.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			details.offset_left = 10
+			details.offset_right = -8
+			details.add_theme_constant_override("separation", 1)
+			card.add_child(details)
+			var title_row := HBoxContainer.new()
+			title_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			details.add_child(title_row)
+			var prefix := "↳ " if str(spec["need"]) != "" else ""
+			var name_label := label(prefix + str(spec["name"]), 15)
+			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			title_row.add_child(name_label)
+			var price := label("", 13, GOLD)
+			title_row.add_child(price)
+			var description := label("", 12, MUTED)
+			description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			details.add_child(description)
+			cards.append({"tech": picked, "button": card, "price": price, "description": description, "name": name_label})
+	_refresh_tech()
+
+func _tech_price(spec: Dictionary) -> String:
+	var parts: PackedStringArray = []
+	if int(spec["food"]) > 0:
+		parts.append("%d food" % int(spec["food"]))
+	if int(spec["gold"]) > 0:
+		parts.append("%d gold" % int(spec["gold"]))
+	if int(spec["silver"]) > 0:
+		parts.append("%d silver" % int(spec["silver"]))
+	return " · ".join(parts)
+
+func _refresh_tech() -> void:
+	var seat: int = host.view_seat
+	var g = host.game
+	for item in cards:
+		var id := str(item["tech"])
+		var spec: Dictionary = host.Catalog.TECHS[id]
+		var button_node: Button = item["button"]
+		var known: bool = g._knows(seat, id)
+		var underway: bool = str(g.study_id[seat]) == id
+		var reason := ""
+		if seat != 0:
+			reason = "Watching · press H to return to your kingdom"
+		elif not known and not underway:
+			reason = g.research_reason(seat, id)
+		var description := str(spec["text"])
+		if g.survival:
+			match id:
+				"wheelbarrow": description="Faster peasants. +6 food per farmhand or +6 gold per gold miner each minute."
+				"horse_collar": description="Each farm grows +12 food a minute."
+				"heavy_plow": description="Each farm grows +18 more food a minute."
+		var detail := description
+		if known:
+			detail = "Studied. " + detail
+		elif underway:
+			detail = "Studying · %d sec. %s" % [int(g.study_left[seat]), detail]
+		elif not reason.is_empty():
+			detail = reason
+		item["price"].text = "Done" if known else _tech_price(spec)
+		item["description"].text = detail
+		item["description"].modulate = GOLD if not reason.is_empty() and not known else Color.WHITE
+		button_node.disabled = known or underway or not reason.is_empty()
+		button_node.modulate = TEAL if known else (GOLD if underway else Color.WHITE)
+		button_node.tooltip_text = description
 
 func refresh_cards() -> void:
+	if current_tab == "tech":
+		_refresh_tech()
+		return
 	var seat = host.view_seat
 	for item in cards:
 		var b: Button=item["button"];var proto: String=item["proto"];var spec: Dictionary=item["spec"]
@@ -341,27 +945,40 @@ func refresh_cards() -> void:
 				price_parts.append("%d silver" % cost.y)
 			price_parts.append("%d food" % food_cost)
 			price_text = " ".join(price_parts)
-		var detail = describe_build(proto) if item["building"] else ("Works farms and mines · does not fight" if proto == "peasant" else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[spec["building"]]["name"]])
+		var detail = describe_build(proto) if item["building"] else ("Works farms and mines · does not fight" if proto == "peasant" else "Pop %d · upkeep %d gold/min · %s"%[spec["pop"],spec["upkeep"],host.Catalog.BUILDINGS[host.game.training_site(proto)]["name"]])
+		var cadence:=0.0
+		var facility:=""
+		if not item.building and proto!="peasant":
+			cadence=host.game.attack_interval(proto,seat)
+			facility=host.Catalog.BUILDINGS[host.game.training_site(proto)].name
+			if proto=="archer" and host.game.producer(seat,proto).get("proto")=="range":facility="Archery Range"
+			detail="%d ATK  ·  %.1fs  ·  %s range  ·  %d pop"%[spec.damage,cadence,spec.reach,spec.pop]
 		if item["building"]:
 			var plot: Vector2i = host.game.footprint(proto, Vector2i.ZERO).size
+			if proto=="district": plot=Town.grounds(Vector2i.ZERO).size
 			detail = "%d×%d tiles · %s" % [plot.x, plot.y, detail]
 		var reason = ""
-		if seat!=0:reason="Watching · press F to return to your kingdom"
+		if seat!=0:reason="Watching · press H to return to your kingdom"
 		elif host.game.fallen[seat]:reason="Kingdom has fallen"
 		elif host.game.exiled[seat]:reason="Kingdom is exiled"
+		elif proto=="district" and host.game.wave<Town.DISTRICT_WAVE:reason="9×9 walled town · opens on wave 5"
 		elif not item["building"]:reason=host.game.train_reason(seat,proto)
 		elif host.game.gold[seat]<cost.x or host.game.silver[seat]<cost.y:reason="Not enough resources"
 		b.text = "%s   %s\n%s" % [spec["name"], price_text, detail if reason.is_empty() else reason]
 		b.disabled = not reason.is_empty()
 		item["price"].text = price_text
-		item["description"].text = detail if reason.is_empty() else reason
-		item["description"].modulate = Color.WHITE if reason.is_empty() else GOLD
+		item["description"].text = detail if reason.is_empty() else (("%.1fs  ·  "%cadence if cadence>0 else "")+reason)
+		item["description"].add_theme_color_override("font_color",INK if reason.is_empty() else GOLD)
 		item["portrait"].modulate.a = 1.0 if reason.is_empty() else 0.62
 		b.modulate = TEAL if item["building"] and host.armed_build == proto else Color.WHITE
 		var hp = float(spec["hp"])
 		if item["building"] and host.game.kingdoms[seat]=="ming" and proto in ["wall","corner","gate","tower"]:hp*=1.35
+		if item["building"] and host.game._knows(seat,"masonry"): hp *= 1.2
+		if item["building"] and seat == 0 and host.game.campaign.ranks[1] >= 2 and proto in S.PARAPETS: hp *= 1.4
 		b.tooltip_text="%s\nHealth %d\n%s"%[spec["name"],hp,detail]
-		if not item["building"]:b.tooltip_text+="\nDamage %d · every %s sec · range %s\n%s"%[spec["damage"],spec["period"],spec["reach"],"Silver damage: can break Hell defenses" if spec["silver_damage"] else "Ordinary damage: cannot hurt a Hell gate or the Hell keep"]
+		if cadence>0:
+			b.tooltip_text+="\n%s · upkeep %d gold/min\nOne attack every %.1f seconds"%[facility,spec.upkeep,cadence]
+			if not host.game.survival:b.tooltip_text+="\nCan damage Hell fortifications" if spec.silver_damage else "\nCannot pierce Hell fortifications"
 
 func notify(text: String, bad: bool = false) -> void:
 	status_text=text;status_until=Time.get_ticks_msec()/1000.0+5
@@ -376,7 +993,26 @@ func traitor_order(action: String) -> void:
 	var target = target_picker.get_selected_id()
 	host.issue("traitor",{"action":action,"lane":target,"target":target,"id":host.selected_id},"Blood pact used.")
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion or event is InputEventMouseButton:
+		cursor_pos=event.position
+
+func _update_cost_hint() -> void:
+	if modal_scrim.visible or host.controls.mode not in ["repair","sell"] or get_viewport().gui_get_hovered_control()!=null:
+		cost_hint.hide()
+		return
+	var mouse:=cursor_pos if cursor_pos.is_finite() else get_viewport().get_mouse_position()
+	var hint: String=host.controls.preview(host.controls.tool_site(mouse))
+	cost_hint.visible=not hint.is_empty()
+	if not hint.is_empty():
+		cost_hint.text=hint
+		cost_hint.reset_size()
+		cost_hint.position=(mouse+Vector2(18,20)).clamp(Vector2.ZERO,size-cost_hint.size)
+
 func _process(delta: float) -> void:
+	if cost_hint.visible and cursor_pos.is_finite():
+		if modal_scrim.visible or get_viewport().gui_get_hovered_control()!=null: cost_hint.hide()
+		else: cost_hint.position=(cursor_pos+Vector2(18,20)).clamp(Vector2.ZERO,size-cost_hint.size)
 	refresh_accum+=delta
 	if refresh_accum<.2:return
 	refresh_accum=0;refresh()
@@ -384,12 +1020,13 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	if host==null or resource_values.is_empty():return
 	var g=host.game;var seat = host.view_seat
+	var country:String=preview_country if overlay.visible and not preview_country.is_empty() else g.kingdoms[0]
+	if country!=skin.country: apply_country(country)
+	_update_cost_hint()
+	refresh_council(g)
 	if seat!=last_seat:
 		last_seat=seat
 		if card_box!=null:show_tab(current_tab)
-	var values := [str(g.gold[0]), str(g.silver[0]), str(g.food[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
-	for index in range(resource_values.size()):
-		resource_values[index].text = values[index]
 	var income: int = g.income_total(0)
 	var upkeep: int = g.upkeep_total(0)
 	var ore_cargo := ""
@@ -397,20 +1034,90 @@ func refresh() -> void:
 		ore_cargo = " · %d ore waiting for a cart" % int(g.ore[0])
 	var food_in: int = g.income_food_total(0)
 	var food_eat: int = g.food_upkeep_total(0)
-	economy_label.text = "Each minute    gold %+d (upkeep −%d)  ·  food %+d (eat −%d)  ·  ore +%d cargo%s    ·  settles in %d sec" % [
-		income - upkeep, upkeep, food_in - food_eat, food_eat, g.income_ore_total(0), ore_cargo, 60 - int(g.tick) % 60]
-	economy_label.modulate=RED if income<upkeep else Color.WHITE
+	var gold_rate := income - upkeep
+	var food_rate := food_in - food_eat
+	var values := [str(g.gold[0]), str(g.silver[0]), str(g.food[0]), "%d/%d" % [g.pop_used(0), g.pop_cap(0)]]
+	for index in range(resource_values.size()):
+		resource_values[index].text = values[index]
+	if resource_values.size() >= 3:
+		resource_values[0].modulate = RED if gold_rate < 0 else Color.WHITE
+		resource_values[2].modulate = RED if food_rate < 0 else Color.WHITE
+	if strip_values.size() == 4:
+		var period: int=g.harvest_period()
+		var payout: Vector3i=g.next_payment(0,period)
+		var next: int = period-g.tick%period
+		strip_bars[0].value=float(period-next)/period
+		strip_bars[2].value=strip_bars[0].value
+		strip_bars[3].value=float(g.pop_used(0))/maxi(1,g.pop_cap(0))
+		strip_values[0].text = str(g.gold[0])
+		strip_rates[0].text = "+%d gold · %ds" % [payout.x,next]
+		strip_values[0].modulate = RED if gold_rate < 0 else Color.WHITE
+		strip_values[1].text = str(g.silver[0])
+		var ore_line := "No mine"
+		strip_bars[1].value=0
+		if g.income_ore_total(0)>0:
+			ore_line="+%d ore · %ds" % [payout.z,next]
+			strip_bars[1].value=strip_bars[0].value
+		if g.ore[0]>0:
+			var interval: int = g.cart_period()
+			ore_line="Cart leaves · %ds" % (interval-g.tick%interval)
+			strip_bars[1].value=float(g.tick%interval)/interval
+		for cart in g.caravans:
+			if cart.owner!=0: continue
+			var eta: int=maxi(0,cart.arrive-g.tick)
+			var silver: int=g.silver_delivery(0,cart.ore)
+			ore_line="+%d silver · %ds" % [silver,eta]
+			strip_bars[1].value=1.0-float(eta)/maxi(1,cart.arrive-cart.get("sent",cart.arrive-host.Catalog.CARAVAN_TRAVEL))
+			break
+		strip_rates[1].text = ore_line
+		strip_values[2].text = str(g.food[0])
+		strip_rates[2].text = "+%d food · %ds" % [payout.y,next]
+		strip_values[2].modulate = RED if food_rate < 0 else Color.WHITE
+		strip_values[3].text = "%d/%d" % [g.pop_used(0), g.pop_cap(0)]
+		var remaining:int=maxi(0,g.pop_cap(0)-g.pop_used(0))
+		strip_rates[3].text=("%d free  ·  "%remaining if remaining else "Full  ·  ")+("House +8" if g.kingdoms[0]=="sengoku" else "House +6")
+		strip_values[3].modulate=RED if remaining==0 else Color.WHITE
+	var studied_count := 0
+	for tech_id in host.Catalog.TECHS:
+		if g._knows(0, str(tech_id)):
+			studied_count += 1
+	if str(g.study_id[0]) != "":
+		study_label.text = "Studying %s · %d sec" % [host.Catalog.TECHS[str(g.study_id[0])]["name"], int(g.study_left[0])]
+	else:
+		study_label.text = "Tech  V · %d / %d studied" % [studied_count, host.Catalog.TECHS.size()]
+	economy_label.text = "Net / min    %+d gold   %+d food   +%d ore\nUpkeep in %ds    %d gold  ·  %d food" % [
+		gold_rate,food_rate,g.income_ore_total(0),60-int(g.tick)%60,upkeep,food_eat]
+	economy_label.tooltip_text="Harvest every %ds"%g.harvest_period()+ore_cargo
+	var food_low: bool = int(g.food[0]) < 40 and food_in < food_eat
+	economy_label.modulate=RED if gold_rate < 0 or food_low else Color.WHITE
 	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="Doom  %02d:%02d"%[left/60,left%60]
 	if g.survival:
 		left = maxi(0, host.Catalog.SURVIVAL_LIMIT - int(g.tick))
 		var wave_text := "Wave %02d / %02d" % [g.wave, host.Catalog.WAVE_COUNT] if g.wave > 0 else "Prepare / 25 waves"
 		time_label.text = "%s · %02d:%02d" % [wave_text, left / 60, left % 60]
 	time_label.modulate = RED if left < (60 if g.survival else 180) else Color.WHITE
-	pause_button.text="Resume  Space" if host.paused else "Pause  Space"
+	pause_button.text="Resume   `" if host.paused else "Pause   `"
 	for i in range(speed_buttons.size()):speed_buttons[i].modulate=TEAL if int(host.speed)==[1,2,4][i] else Color.WHITE
-	faction_label.text="%s · %s%s"%[host.Catalog.SEAT_NAME[seat],host.Catalog.KINGDOM_NAME[g.kingdoms[seat]]," (you)" if seat==0 else " (watching)"]
+	if seat==0:
+		var doctrine:Dictionary={"frank":"Cavalry sorties","byzantine":"Greek fire","arab":"Rich mines","persian":"Elite infantry","sengoku":"Extra housing","ming":"Reinforced walls"}
+		faction_label.text=host.Catalog.SEAT_NAME[seat]+"  ·  "+doctrine[skin.country]
+	else:
+		faction_label.text="Watching "+host.Catalog.SEAT_NAME[seat]+" · "+host.Catalog.KINGDOM_NAME[g.kingdoms[seat]]
+	var idle := 0
+	for actor in g.actors:
+		if actor.owner == 0 and actor.proto == "peasant" and actor.hp > 0 and actor.aboard == 0 and not actor.has("job_id") and not actor.has("tactical_path"): idle += 1
+	worker_button.text = "%d idle  I" % idle if idle > 0 else "Workers  I"
+	worker_button.modulate = GOLD if idle > 0 else Color.WHITE
+	worker_button.disabled = seat != 0 or g.fallen[0]
 	var marching: bool = g.default_stance[seat] == "siege"
 	order_label.text = "New recruits march" if marching else "New recruits defend"
+	if g.survival:
+		order_label.text = "They are marching away from the keep." if marching else "Recruits form ranks and return after combat."
+		command_buttons[0].text = "All Defend"
+		command_buttons[1].visible = false
+	else:
+		command_buttons[0].text = "All Defend"
+		command_buttons[1].visible = true
 	for index in range(command_buttons.size()):
 		command_buttons[index].disabled = seat != 0 or g.fallen[seat]
 		command_buttons[index].modulate = GOLD if index == int(marching) else Color.WHITE
@@ -425,7 +1132,7 @@ func refresh() -> void:
 	elif g.traitor == 0:
 		objective_label.text = "Secret role: traitor\nFell two kingdoms, or last until the doom clock ends."
 	elif not g._has_building(0, "farm") and not g._has_building(0, "gold"):
-		objective_label.text = "Grow food\nOn Town, place a farm on a green tile. Your two peasants will work it."
+		objective_label.text = "A house and a farm are already up\nPlace the next building. A peasant walks over and builds it."
 	elif not g._has_building(0, "siege"):
 		if g.silver[0] >= 30:
 			objective_label.text = "Build a siege yard\nOn Forts, place it beside your own city."
@@ -434,7 +1141,7 @@ func refresh() -> void:
 		else:
 			objective_label.text = "Wait for the silver cart\nYou still need %d silver for a siege yard. Recruit defenders first." % (30 - g.silver[0])
 	elif g._count_actors(0, "sapper") + g._count_actors(0, "sig-persian-ballista") == 0:
-		objective_label.text = "Recruit silver siege\nOn Army, train a sapper, then send the army out."
+		objective_label.text = "Recruit silver siege\nOn Horse, train a sapper, then send the army out."
 	elif not breached:
 		objective_label.text = "Open a Hell gate\nMarch the silver siege, and ask the allies for help."
 	elif not g.shield_down:
@@ -456,14 +1163,40 @@ func refresh() -> void:
 
 	var next_tide = 240 if g.tick<240 else 240+(int((int(g.tick)-240)/150)+1)*150
 	wave_label.text="First enemy in %d sec"%(90-g.tick) if g.tick<90 else "Tide in %d sec · %02d:%02d"%[next_tide-g.tick,int(g.tick)/60,int(g.tick)%60]
+	dispatch.visible = g.survival
 	if g.survival:
+		refresh_dispatch(g)
 		refresh_survival(g)
 	for i in range(4):
 		var keep: Dictionary=g._keep(i);var state = "Fallen" if g.fallen[i] else ("Exiled" if g.exiled[i] else "%d%%"%int(float(keep["hp"])/float(keep["max_hp"])*100))
+		country_buttons[i].text = DIRECTIONS[i] + (" ×" if g.fallen[i] else "")
 		country_buttons[i].tooltip_text = "%s · %s · %s" % [host.Catalog.SEAT_NAME[i], host.Catalog.KINGDOM_NAME[g.kingdoms[i]], state]
-		country_buttons[i].modulate=MiniMap.SEATS[i] if i==seat else Color.WHITE
+		country_buttons[i].modulate=RED if g.fallen[i] else (MiniMap.SEATS[i] if i==seat else Color.WHITE)
 	var inspected: Dictionary = host.entity(host.selected_id)
 	selected_commands.visible = host.armed_build.is_empty() and inspected.get("kind") == "actor" and inspected.get("owner") == 0 and host.view_seat == 0
+	staffing.hide()
+	var labor: bool = host.workers_selected()
+	selected_commands.get_child(1).visible=not labor
+	selected_commands.get_child(2).visible=not labor
+	selected_commands.get_child(5).visible=labor
+	selected_commands.get_child(1).modulate=TEAL if inspected.get("alert",false) else Color.WHITE
+	selected_commands.get_child(2).modulate=TEAL if inspected.get("deployed",false) else Color.WHITE
+	selected_commands.get_child(4).modulate=TEAL if host.controls.mode=="route" else Color.WHITE
+	for tool in mode_buttons:
+		mode_buttons[tool].modulate=GOLD if host.controls.mode==tool else Color.WHITE
+		mode_buttons[tool].visible=g.survival or tool=="repair"
+	for i in range(group_buttons.size()):
+		var slot: int=(i+1)%10
+		var ids: Array=host.controls.groups.get(slot,[])
+		var size_now:=0
+		for id in ids:
+			if host.bodies.has(id): size_now+=1
+		var group: Button=group_buttons[i]
+		group.visible=size_now>0
+		if group.visible:
+			group.text="%d · %d"%[slot,size_now]
+			group.modulate=TEAL if host.selected_id in ids else Color.WHITE
+			group.tooltip_text="Group %d · %d units · double-tap %d to center"%[slot,size_now,slot]
 	cancel_button.visible = not host.armed_build.is_empty()
 	if host.armed_build.is_empty() and host.selected_units.size() > 1:
 		var types := {}
@@ -476,27 +1209,70 @@ func refresh() -> void:
 		for unit_name in types:
 			composition.append("%s ×%d" % [unit_name, types[unit_name]])
 		selection_label.text = "Selected %d · %s" % [host.selected_units.size(), "  ".join(composition)]
+		if labor: selection_label.text += "\nRight-click a farm, mine or site · A for auto"
 	elif host.armed_build!="":
 		var controls := "Left-click or drag · right-click or Esc cancels" if host.armed_build == "wall" else "Left-click places, right-click or Esc cancels"
 		selection_label.text = "%s\n%s · %s" % [build_preview if not build_preview.is_empty() else host.Catalog.BUILDINGS[host.armed_build]["name"], host.hover_reason if host.hover_reason != "" else "Green tiles can be built on", controls]
 	else:
 		var selected: Dictionary=host.entity(host.selected_id)
-		if selected.is_empty():selection_label.text="Left-click or box-select · Shift adds\nRight-click orders · X holds · H returns home"
+		if selected.is_empty():selection_label.text="Left-click or box-select · Shift adds\nRight-click orders · S stops · H returns home"
 		else:
 			var spec: Dictionary=host.Catalog.UNITS[selected["proto"]] if selected["kind"]=="actor" else host.Catalog.BUILDINGS.get(selected["proto"],{"name":"Hell defense","hp":selected.get("max_hp",5000)})
 			var max_hp: float=float(selected.get("max_hp",spec["hp"]))
-			selection_label.text="%s  health %d / %d\n%s"%[spec["name"],maxf(0,selected["hp"]),max_hp,"Holding here" if selected.get("stance","")=="defend" else ("Marching this road" if selected.get("stance","")=="siege" else "Building")]
-			if selected["kind"] == "actor":
-				selection_label.text += " · range %s" % spec["reach"]
-	if Time.get_ticks_msec()/1000.0>status_until:message_label.text="Space pauses so you can plan. F5 saves, F9 loads."
+			selection_label.text="%s  health %d / %d\n%s"%[spec["name"],maxf(0,selected["hp"]),max_hp,host.controls.unit_status(selected) if selected.kind=="actor" else ("Operational" if selected.get("built",false) else "Building")]
+			if labor:
+				var state := "Waiting" if selected.get("manual_idle", false) else "Idle"
+				if selected.has("tactical_path"): state = "Moving"
+				elif selected.has("job_id"):
+					var task := "Building" if int(selected.get("build_id", -1)) >= 0 else "Gathering at"
+					if g.repairable(host.entity(selected.job_id)): task = "Repairing"
+					state = "%s %s" % [task if selected.get("working", false) else "Walking to", host.Catalog.BUILDINGS[selected.work_proto].name]
+				selection_label.text = "Peasant · %s\nRight-click farm, mine or site · A for auto" % state
+			elif selected["kind"] == "actor":
+				if selected.has("muster") and selected.has("tactical_path"):
+					selection_label.text = "%s · Forming ranks\nRight-click to move · S to hold here" % spec.name
+				else:
+					selection_label.text += " · range %s · %.1fs / attack" % [g.attack_range(selected),g.attack_interval(selected.proto,selected.owner,selected.get("enraged",false))]
+					if selected.get("veteran",false): selection_label.text += " · Veteran"
+			elif selected.owner == 0 and g.job_capacity(selected) > 0:
+				var present := 0
+				var inbound := 0
+				for worker in g.actors:
+					if worker.hp <= 0 or worker.aboard != 0 or worker.get("job_id", -1) != selected.id: continue
+					if worker.get("working", false): present += 1
+					else: inbound += 1
+				staffing.visible = seat == 0
+				staffing.get_child(0).disabled = present + inbound >= g.job_capacity(selected)
+				staffing.get_child(1).disabled = present + inbound == 0
+				var output := "%d%% · ×%.1f speed" % [int(100*g.site_progress(selected)),g.construction_speed(present) if g.survival else float(present)]
+				if g.repairable(selected):
+					output = "Repair %.1f HP/s" % ((16 if g.campaign.ranks[1] >= 2 else 8)*g.construction_speed(present))
+				elif selected.built:
+					match selected.proto:
+						"farm": output = "+%d food / min" % (g._farm_food(0, present)*g.production_scale())
+						"gold": output = "+%d gold / min" % (g._mine_gold(0, present)*g.production_scale())
+						"silver": output = "+%d ore / min" % ((host.Catalog.MINE_ORE + present * host.Catalog.PEASANT_MINE_ORE)*g.production_scale())
+				selection_label.text = "%s · %s\n%d/%d working · %d on the way" % [spec.name, output, present, g.job_capacity(selected), inbound]
+		if selected.get("owner")==0 and selected.get("built",false) and selected.proto in ["keep","range","barracks","stable","siege"]:
+			selection_label.text+=" · Right-click to rally"
+	_town_controls(g,inspected)
+	if inspected.get("paid_repair",false): selection_label.text+=" · Repair +20 HP/s"
+	if not host.controls.mode.is_empty(): selection_label.text=host.controls.HINTS[host.controls.mode]+" · Esc cancels"
+	if Time.get_ticks_msec()/1000.0>status_until:message_label.text="K repair · L sell · Space alert · Tab commands · F5 save · F9 load"
 	var logs: String="\n".join(g.log_lines.slice(maxi(0,g.log_lines.size()-5)))
 	if logs!=last_log:last_log=logs;event_label.text=logs
-	var council: bool=g.council_until>g.tick and g.council_until!=0
-	council_box.get_parent().visible=council
-	if council:
+	var voting_open: bool=g.council_until>g.tick and g.council_until!=0
+	council_box.get_parent().visible=voting_open
+	if voting_open:
 		council_title.text="Council · settles in %d sec · two votes, and the single highest, to exile"%(g.council_until-g.tick)
 		for i in range(4):vote_buttons[i].disabled=i==0 or g.fallen[i];vote_buttons[i].modulate=GOLD if int(g.votes.get(0,-1))==i else Color.WHITE
 	secret_box.visible=not g.survival and g.traitor==0 and not g.revealed and not g.exiled[0] and not g.fallen[0]
+	if rally_button != null:
+		rally_button.visible = not g.survival
+	if tab_buttons.has("navy"):
+		tab_buttons["navy"].visible = not g.survival
+		if g.survival and current_tab == "navy":
+			show_tab("civil")
 	for key in secret_buttons:
 		var remain = maxi(0,int(g.cooldowns.get("0:"+key,0))-int(g.tick));secret_buttons[key].disabled=remain>0
 		secret_buttons[key].tooltip_text="Cooldown %d sec"%remain if remain>0 else "The target uses the direction chosen above. Crack uses the wall selected on the map."
@@ -510,66 +1286,139 @@ func refresh_survival(g: RefCounted) -> void:
 	shield_bar.value = g.wave
 	shield_label.text = "Waves started %d / %d · enemies on the field %d" % [g.wave, host.Catalog.WAVE_COUNT, incoming]
 	var wait: int = maxi(0, g.next_wave_tick - g.tick)
+	var standing := 0
+	for ally in range(1, 4):
+		if not g.fallen[ally]:
+			standing += 1
+	var allies := "All three rivals stand." if standing == 3 else "%d of 3 rivals stand." % standing
 	if g.fallen[0]:
 		objective_label.text = "Your keep has fallen."
+	elif g.traitor == 0:
+		objective_label.text = "Traitor · %d / 2 rivals down\nProtect your keep and bring down two rival keeps." % (3 - standing)
 	elif g.wave == host.Catalog.WAVE_COUNT:
-		objective_label.text = "Last wave\nHold the keep and clear the remaining enemies."
+		objective_label.text = "Final pursuit\nJ finds the last invaders." if g.last_stand else "Last wave\nHold the keep and clear the remaining enemies."
+	elif S.points(g) > 0:
+		objective_label.text = "War Council   C\nSpend a point or save it for later."
 	elif not g._has_building(0, "farm") and not g._has_building(0, "gold"):
 		objective_label.text = "Grow food first\nOn Town, place a farm on a green tile. Peasants work it."
+	elif g._count_proto(0, "tower") == 0:
+		objective_label.text = "Cover a gate with a tower\nIt shoots whatever walks toward the keep."
+	elif not g._has_building(0, "barracks"):
+		objective_label.text = "Build a barracks\nTrain spearmen before the waves get thicker."
 	else:
-		objective_label.text = "Hold your keep\nRecruit defenders toward the enemy."
-	wave_label.text = "Next wave in %d sec" % wait if g.wave < host.Catalog.WAVE_COUNT else "Last wave · %d enemies left" % incoming
+		var tech_tip := "" if g._knows(0, "wheelbarrow") else "V opens Tech. "
+		objective_label.text = "Defend the town\n%s%s" % [tech_tip, allies]
+	wave_label.text = "Next in %ds" % wait if g.wave < host.Catalog.WAVE_COUNT else "%d left" % incoming
 
 func build_overlay() -> void:
 	modal_scrim=ColorRect.new();modal_scrim.color=Color(0.02,0.04,0.05,.42);modal_scrim.z_index=9;add_child(modal_scrim);modal_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay=panel(Control.PRESET_CENTER,-300,-285,300,285)
+	overlay.set_meta("crest",true)
 	overlay.visibility_changed.connect(func():modal_scrim.visible=overlay.visible)
-	overlay.z_index=10;overlay.add_theme_stylebox_override("panel",style(Color("191e25"),26))
+	overlay.z_index=10;overlay.set_meta("margin",26)
+	overlay.visibility_changed.connect(func():preview_country="")
 	overlay_box=VBoxContainer.new();overlay.add_child(overlay_box)
 
 func clear_overlay() -> void:
 	for c in overlay_box.get_children():c.free()
 	overlay.visible=true;host.paused=true
 
+func show_atlas() -> void:
+	if atlas == null:
+		atlas = preload("res://scripts/building_atlas.gd").new()
+		add_child(atlas)
+		atlas.setup(self)
+		atlas.set_meta("crest",true)
+		skin.decorate(atlas)
+		atlas.add_theme_stylebox_override("panel",skin.plate(26))
+	overlay.hide()
+	modal_scrim.show()
+	atlas.choose_group(atlas.section)
+	atlas.show()
+
 func show_start() -> void:
+	menu_open=false
 	clear_overlay();overlay_box.add_child(label("Four Realms: Hell Gate",30,GOLD))
-	overlay_box.add_child(wrapped_label("Hold the keep and clear 25 waves within 20 minutes.",19))
-	overlay_box.add_child(wrapped_label("Place a farm, let peasants grow food, then recruit defenders. Food is spent on every peasant and every soldier. Later waves are stronger. The Tidelord leads the last wave. Clear the field to win.",16,MUTED))
+	overlay_box.add_child(wrapped_label("25 waves   ·   30 seconds apart   ·   20 minute limit", 17, MUTED))
+	overlay_box.add_child(label("Your role", 13, GOLD))
+	var role := OptionButton.new()
+	role.name = "Role"
+	role.add_item("Defender")
+	role.add_item("Traitor")
+	overlay_box.add_child(role)
+	var hint := wrapped_label("", 16)
+	hint.custom_minimum_size.y = 68
+	overlay_box.add_child(hint)
 	var kingdom = OptionButton.new()
 	for id in ["frank","byzantine","arab","persian","sengoku","ming"]:kingdom.add_item(host.Catalog.KINGDOM_NAME[id])
 	overlay_box.add_child(label("Your kingdom",13,GOLD));overlay_box.add_child(kingdom)
+	var banner := wrapped_label(S.BANNERS.frank,14,TEAL)
+	banner.custom_minimum_size.y = 43
+	overlay_box.add_child(banner)
+	preview_country="frank"
+	kingdom.item_selected.connect(func(i):
+		preview_country=["frank","byzantine","arab","persian","sengoku","ming"][i]
+		banner.text=S.BANNERS[preview_country]
+		apply_country(preview_country)
+	)
 	var seed_row = HBoxContainer.new();overlay_box.add_child(seed_row);seed_row.add_child(label("Map seed",13,MUTED))
 	var seed_input = SpinBox.new();seed_input.min_value=1;seed_input.max_value=999999;seed_input.value=3;seed_row.add_child(seed_input)
 	var play := button("Start Defense", func():
-		host.new_match(int(seed_input.value), ["frank","byzantine","arab","persian","sengoku","ming"][kingdom.selected], false)
+		host.new_match(int(seed_input.value), ["frank","byzantine","arab","persian","sengoku","ming"][kingdom.selected], false, role.selected == 1)
 		overlay.visible = false
 		host.paused = false
-		notify("Build and recruit before the first wave arrives.")
+		refresh()
+		notify("Choose an estimate to mislead your rivals." if host.game.traitor == 0 else "Press C to choose a strategy and unlock an ability.")
 	)
+	var choose_role := func(index: int):
+		if index == 0:
+			hint.text = "Clear all 25 waves. One ally can forge enemy counts. Scout suspicious reports. From wave 21, call allied volleys to defend your keep."
+			play.text = "Start Defense"
+		else:
+			hint.text = "Keep your own city alive and bring down two rivals. Two lies cost you trust. Send honest reports to rebuild it. Command all invaders from wave 21."
+			play.text = "Play as Traitor"
+	role.item_selected.connect(choose_role)
+	choose_role.call(0)
 	play.custom_minimum_size.y = 45
 	var primary := style(Color("4e3b24"), 10)
 	primary.border_color = GOLD
 	play.add_theme_stylebox_override("normal", primary)
 	overlay_box.add_child(play)
 	play.grab_focus()
-	var load_button = button("Continue Last Save",func():host.load_game());load_button.disabled=not FileAccess.file_exists("user://quick_save.dat");overlay_box.add_child(load_button)
-	overlay_box.add_child(wrapped_label("WASD pans · middle-drag · wheel zooms\nLeft-click or box-select · right-click moves or attacks · Space pauses\nH returns to the keep · G looks at Hell · F5 saves · F9 loads",13,MUTED))
+	var actions := HBoxContainer.new()
+	overlay_box.add_child(actions)
+	var load_button := button("Continue Last Save", host.load_game)
+	load_button.disabled = not FileAccess.file_exists("user://quick_save.dat")
+	load_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(load_button)
+	var browse := button("Field Atlas", show_atlas)
+	browse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(browse)
+	overlay_box.add_child(wrapped_label("C opens the War Council · Arrow keys pan · wheel zooms\nLeft-click or box-select · right-click moves or attacks · Space jumps to alerts\nH returns to the keep · Tab shows commands · F5 saves · F9 loads",13,MUTED))
 
 func show_menu() -> void:
+	menu_open=true
 	clear_overlay();overlay_box.add_child(label("Paused",28,GOLD))
 	overlay_box.add_child(button("Resume",func():overlay.visible=false;host.paused=false))
 	overlay_box.add_child(button("Save Match  F5",func():host.save_game()))
 	var load_button = button("Load Save  F9",func():host.load_game());load_button.disabled=not FileAccess.file_exists("user://quick_save.dat");overlay_box.add_child(load_button)
 	overlay_box.add_child(button("Choose Kingdom and Map Again",show_start))
+	overlay_box.add_child(button("Field Atlas", show_atlas))
 	var goal := "Hold the keep and clear all 25 waves within 20 minutes." if host.game.survival else "Break a gate with silver siege, keep three kingdoms in the inner court, drop the shield, then destroy the Hell keep."
+	if host.game.survival and host.game.traitor == 0:
+		goal = "Keep your own city alive and bring down two rivals. Forge reports in the left panel. Direct all enemies from wave 21."
 	overlay_box.add_child(wrapped_label(goal, 16, MUTED))
-	overlay_box.add_child(wrapped_label("Defend stays in place. March pushes along your trunk road toward the center. Select your own soldiers to order them alone.",14,MUTED))
+	overlay_box.add_child(wrapped_label("Rotate gates with , and . · Select a structure to dismantle it. From wave 5, build a district in Town." if host.game.survival else "Defend stays in place. March pushes along your trunk road toward the center. Select your own soldiers to order them alone.",14,MUTED))
 
 func show_result() -> void:
+	menu_open=false
 	if host.game.survival:
 		clear_overlay()
-		var victorious: bool = host.game.winner == "defenders"
-		overlay_box.add_child(label("Defense Won" if victorious else "Keep Fallen", 32, GOLD))
+		var insider: bool = host.game.traitor == 0
+		var victorious: bool = host.game.winner == ("traitor" if insider else "defenders")
+		var title := "Traitor Victory" if insider else "Defense Won"
+		overlay_box.add_child(label(title if victorious else "Defeat", 32, GOLD if victorious else RED))
+		overlay_box.add_child(label("Traitor · %s" % host.Catalog.SEAT_NAME[host.game.traitor], 16, MUTED))
 		overlay_box.add_child(wrapped_label(host.game.win_reason, 20))
 		overlay_box.add_child(label("Reached wave %d of %d" % [host.game.wave, host.Catalog.WAVE_COUNT], 16, MUTED))
 		overlay_box.add_child(button("Play Again", show_start))
@@ -581,3 +1430,71 @@ func show_result() -> void:
 	overlay_box.add_child(wrapped_label("The traitor was %s %s.\nMatch time %02d:%02d"%[host.Catalog.SEAT_NAME[host.game.traitor],host.Catalog.KINGDOM_NAME[host.game.kingdoms[host.game.traitor]],int(host.game.tick)/60,int(host.game.tick)%60],17,MUTED))
 	overlay_box.add_child(button("Play Again",show_start))
 	overlay_box.add_child(button("View the Field",func():overlay.visible=false))
+
+func close_commands() -> void:
+	command_panel.hide()
+	modal_scrim.hide()
+	host.paused=command_paused
+	refresh()
+
+func open_commands() -> void:
+	if modal_scrim.visible: return
+	cost_hint.hide()
+	command_paused=host.paused
+	host.paused=true
+	modal_scrim.show()
+	command_panel.show()
+	for child in command_panel.get_children(): child.free()
+	var col:=VBoxContainer.new()
+	col.add_theme_constant_override("separation",14)
+	command_panel.add_child(col)
+	var heading:=HBoxContainer.new()
+	col.add_child(heading)
+	var title:=label("Field commands",26,GOLD)
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	heading.add_child(title)
+	heading.add_child(label("PAUSED     ·     SINGLE PLAYER",13,MUTED))
+	heading.add_child(button("Return   Tab",close_commands))
+	var countries:=HBoxContainer.new()
+	col.add_child(countries)
+	for i in range(4):
+		var g=host.game
+		var keep:Dictionary=g._keep(i)
+		var state: String="Fallen" if g.fallen[i] else "%d%%"%int(keep.hp*100/keep.max_hp)
+		var b=button("%s    %s    %s"%[DIRECTIONS[i],host.Catalog.KINGDOM_NAME[g.kingdoms[i]],state],func(): close_commands();host.look_at_seat(i))
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		b.modulate=MiniMap.SEATS[i]
+		countries.add_child(b)
+	var columns:=HBoxContainer.new()
+	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	col.add_child(columns)
+	for section in [
+		["Town & economy",["Q / W","Town / fortifications"],["Q Q / W W","Cycle affordable plans"],["E / ⇧W / R","Troops / bows / cavalry"],["V / C","Research / War Council"],["Shift Q / E / R","Strategy abilities"],["K / L","Repair / sell"],[", / .","Turn gate"],["I / Shift I","Worker / all workers"],["A","Auto work or allied aid"],["F5 / F9","Save / load"]],
+		["Orders",["Right-click","Move or attack"],["Ctrl + click","Focus fire / cover area"],["Alt + click","Move without fighting"],["Ctrl Shift + click","Attack-move"],["Ctrl Alt + click","Escort / guard area"],["Z then click","Queue route · Z ends"],["D / G","Deploy / alert guard"],["X / S","Scatter / stop"],["B / Shift C","Beacon / cheer"],["Esc","Cancel or pause menu"]],
+		["Groups & camera",["Ctrl + 0–9","Create group"],["Shift + 0–9","Add to group"],["0–9 / twice","Select / center"],["T / twice","Match in view / map"],["P / Y / U","Army / elite / wounded"],["M / N","Next / previous soldier"],["H / F / Space","Home / follow / alert"],["Ctrl + F1–F4","Save building or view"],["F1–F4","Go to bookmark"],["Shift L","Terrain contours"]]
+	]:
+		var plate:=PanelContainer.new()
+		plate.add_theme_stylebox_override("panel",style(Color("1e2b36"),13))
+		plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		columns.add_child(plate)
+		var table:=VBoxContainer.new()
+		table.add_theme_constant_override("separation",10)
+		plate.add_child(table)
+		table.add_child(label(section[0],18,GOLD))
+		table.add_child(HSeparator.new())
+		for i in range(1,section.size()):
+			var row:=HBoxContainer.new()
+			var keys:=label(section[i][0],14,TEAL)
+			keys.custom_minimum_size.x=119
+			row.add_child(keys)
+			row.add_child(label(section[i][1],14,INK))
+			table.add_child(row)
+	col.add_child(label("Arrow keys or middle drag to pan   ·   Wheel to zoom   ·   Backtick pauses   ·   F6–F8 / F10–F12 mark local signals",14,MUTED))
+	var aid:=button("Request allied volley    A" if host.game.survival else "Ask allies to march    A",func():
+		close_commands()
+		if host.game.survival: host.issue("volley",{},"Allied volley called.")
+		else: host.issue("rally",{},"Allies asked to march.")
+	)
+	aid.disabled=host.game.survival and (host.game.wave<host.Catalog.COMMAND_WAVE or host.game.traitor==0)
+	if aid.disabled: aid.text="Allied volleys unlock for defenders on wave 21"
+	col.add_child(aid)

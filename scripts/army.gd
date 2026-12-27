@@ -1,0 +1,119 @@
+extends RefCounted
+## Survival raids. A column chooses a flank and marches in files. Only terrain
+## is solid on this grid. A building on the route can be attacked and breached.
+const C = preload("res://scripts/catalog.gd")
+
+static func navigation(terrain: Array) -> AStarGrid2D:
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(0,0,C.SIZE,C.SIZE)
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.update()
+	for y in range(C.SIZE):
+		for x in range(C.SIZE):
+			var cell := Vector2i(x,y)
+			if terrain[y][x] in ["sea","lake","mountain"]: grid.set_point_solid(cell)
+			elif terrain[y][x]=="river": grid.set_point_weight_scale(cell,1.8)
+	return grid
+
+static func flank(seed_value: int, wave: int, column: int, seat: int) -> Vector2i:
+	var inward := (Vector2i.ONE*C.CENTER-C.CORNERS[seat]).sign()
+	var key := posmod(seed_value*13 + wave*5 + wave/3 + column,2)
+	return Vector2i(inward.x,0) if key==0 else Vector2i(0,inward.y)
+
+static func bearing(seed_value: int, wave: int, column: int, seat: int) -> String:
+	var dir := flank(seed_value,wave,column,seat)
+	if dir.x!=0: return "SE" if dir.x>0 else "NW"
+	return "SW" if dir.y>0 else "NE"
+
+static func route(g, start: Vector2i, end: Vector2i, air: bool) -> Array[Vector2i]:
+	if air: return g._line(start.x,start.y,end.x,end.y)
+	var grid: AStarGrid2D = g.field_grid
+	var cells: Array[Vector2i] = grid.get_id_path(start,end)
+	return cells
+
+static func retarget(g, actor: Dictionary, target: int) -> void:
+	var start := Vector2i(actor.x,actor.y)
+	var saved := {}
+	var grid: AStarGrid2D=g.field_grid
+	if not C.has_tag(actor.proto,"air"):
+		for b in g.structures:
+			if b.owner==target or b.hp<=0: continue
+			var area: Rect2i=b.footprint
+			for y in range(area.position.y,area.end.y):
+				for x in range(area.position.x,area.end.x):
+					var point:=Vector2i(x,y)
+					saved[point]=grid.get_point_weight_scale(point)
+					grid.set_point_weight_scale(point,60)
+	var path := route(g,start,C.CORNERS[target],C.has_tag(actor.proto,"air"))
+	for cell in saved: grid.set_point_weight_scale(cell,saved[cell])
+	# A flooded divide may separate two kingdoms. Only redirected armies
+	# cross this gap via a temporary pass, never by teleporting.
+	if path.is_empty():
+		var end: Vector2i = C.CORNERS[target]
+		path = g._line(start.x,start.y,end.x,end.y)
+	actor.lane=target
+	actor.waypoint=0
+	actor["depart"]=g.tick
+	actor["return_path"]=path
+	actor.erase("raid_path")
+	actor.erase("pace")
+
+static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
+	if roster.is_empty(): return
+	var home: Vector2i = C.CORNERS[seat]
+	var inward := (Vector2i.ONE*C.CENTER-home).sign()
+	var front := flank(g.seed_value,g.wave,column,seat)
+	var side := Vector2i(inward.x,0) if front.x==0 else Vector2i(0,inward.y)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = g.seed_value*3761 + 41*g.wave + column*91
+	var offset := rng.randi_range(-3,5)
+	var distance := 20 if rift else (31+rng.randi_range(0,7)+mini(14,g.wave))
+	var pace := .85
+	for proto in roster:
+		if C.has_tag(proto,"beast"): pace=.73
+	# Adjacent columns at the same keep approach distinct parts of its wall.
+	if g.army_target>=0: offset = (-2 if column < 2 else 4) + rng.randi_range(-1,1)
+	var formation := []
+	for proto in roster:
+		if C.has_tag(proto,"beast"): formation.push_front(proto)
+		else: formation.append(proto)
+	var width := mini(5,formation.size())
+	var occupied := {}
+	for a in g.actors:
+		if a.owner<0 and a.hp>0: occupied[Vector2i(a.x,a.y)]=true
+	var order := [0,-1,1,-2,2]
+	for i in range(formation.size()):
+		var proto: String = formation[i]
+		var air := C.has_tag(proto,"air")
+		var file: int = order[i%width]
+		var adjacent := offset+file
+		var aim := home+side*adjacent
+		var start := aim+front*(distance+2*(i/width))
+		var path: Array[Vector2i] = []
+		# Search back towards home if water, cliffs or an outer ward occupy the muster ground.
+		for depth in range(distance+2*(i/width),11,-1):
+			start = aim + front*depth
+			if occupied.has(start) or not g._structure_at(start.x,start.y).is_empty(): continue
+			if not air and g.field_grid.is_point_solid(start): continue
+			path = route(g,start,aim,air)
+			if not path.is_empty() and path.size() < depth*2: break
+			path.clear()
+		if path.is_empty():
+			# The guaranteed clear apron runs around each starting city.
+			for depth in range(17,9,-1):
+				start=aim+front*depth
+				if not occupied.has(start) and g._structure_at(start.x,start.y).is_empty(): break
+			path = route(g,start,aim,air)
+		var end := home+side*clampi(file,-1,1)
+		path.append_array(g._line(aim.x,aim.y,end.x,end.y))
+		occupied[start]=true
+		g._spawn_actor(-1,proto,start.x+.5,start.y+.5,seat)
+		var actor: Dictionary = g.actors.back()
+		actor["origin_wave"] = g.wave
+		actor["column"] = column
+		actor["raid_path"] = path
+		actor["pace"] = pace
+		actor.waypoint = 1
+

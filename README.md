@@ -4,9 +4,103 @@ An angled 2.5D real-time defense game, made with Godot 4.7.2.
 
 ## Start
 
-Download and unzip the project from Releases, or clone this repository. In the Godot project manager choose Import, select the unpacked `project.godot`, press **F5**, then choose **Start defense**.
+Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select your role, kingdom and map seed.
 
-Hold your keep and clear all 25 enemy waves within 20 minutes. The first wave arrives after 36 seconds, and a new wave arrives every 36 seconds. The Tidelord leads the last wave at 15 minutes. Enemies left on the field keep fighting, and you lose if they are still there when time runs out. The other three kingdoms are controlled by the computer.
+## Your first orders
+
+- Press **E** and choose **Archer** at the top, or press **Shift + W** to compare ranged units. All six kingdoms can train a basic archer from the keep for 35 gold, 10 food and one population slot. A completed range becomes their training site. Ming retains its separate crossbowman.
+- The keep supplies 10 slots. Every finished **House** adds 6, or 8 for Sengoku. Press **Q** to place one. Neither the market nor the district hall supplies housing.
+- Foundations, frames and rafters mark construction progress on the final footprint. One to four workers build at 1×, 1.7×, 2.2× and 2.5× speed. Walls, corners and gates take two builders at most. Select the site to check its active crew.
+- Select a squad to see its routes. The map draws up to three full paths plus destination markers. Melee troops take the front rank. **G** widens active defense. Focused attacks roll up into one readout with health lost and number of strikes. Each attacker has an independent cooldown.
+
+## Combat rhythm and court interface
+
+Combat and movement resolve in tenths of a game second. The wave timer, construction, burn effects, healing and income keep their original clocks. An attacker ready to fire can strike on the next 0.1-second sample. Each hit retains its own cooldown, including when several units hit one enemy. A save preserves the fraction of a second left.
+
+| Unit | Seconds between attacks |
+|---|---:|
+| Samurai | 0.9 |
+| Light cavalry | 1.1 |
+| Militia | 1.2 |
+| Spearman | 1.5 |
+| Archer | 1.7 |
+| Warden | 2.1 |
+| Ming crossbowman | 2.3 |
+| Iron Ram | 2.7 |
+| Ballista in siege mode | 3.1 |
+
+Recruitment cards show the current interval. The field atlas lists base intervals. Shock Troops reduces eligible melee and cavalry intervals by 20%, rounded to tenths. Watch Rotation changes the tower interval from 3 to 2 seconds.
+
+The six courts have distinct rooflines, panel joinery, portrait frames and dispatch bindings. Hover over the kingdom heading to see its special rules. The field sprites use individual scales for the Hell army and a shared scale for human infantry. A militiaman stands about 32 world pixels tall beside a 28-pixel Ember.
+
+## The walled start
+
+Start a new survival match to get the 14×14 town. Existing saves keep their buildings. Each town has six staffed **Arrow Towers**. Four cover the corners and two guard the entrances. Towers shoot automatically, including at flying enemies. Each arrow deals 7 damage every 3 seconds within 4.5 tiles before upgrades. Select a tower to see its range and reload time. Press **W** and choose **Arrow Tower** to build another for 60 gold.
+
+- **Gates** open to friendly troops and block ground invaders. Select a gate or place a new one. Click a compass arrow or press **,** and **.** to turn it in 45° steps. Facing changes the artwork. A gate occupies one walkable tile in any orientation.
+- **Expansion** unlocks on wave 5. Press **Q** and choose **District Hall** for 240 gold. Pick an explored center with 9×9 clear land and a route for workers. The hall occupies 2×2 tiles. Build houses inside the new perimeter for more population. Its perimeter includes two gates and two arrow towers. A shared gate can line up with an existing entrance. Trees and stones are decorative and yield to construction.
+- **Dismantle** a structure by selecting it and confirming within four seconds. The keep is permanent. Wait eight seconds after taking damage. Preserve enough housing for everyone. Purchased buildings return half their gold cost multiplied by remaining health. Starting buildings and included walls and towers return zero. Removing a district hall clears the defenses that came with it. Independently placed buildings stay.
+- **Reading units** starts with their equipment. Look for the straw hat and basket on a worker, the green hood and short bow on an archer, the purple cloak and longbow on a warden, and the horizontal weapon on a Ming crossbowman.
+- **Income meters** show the next gold and food settlement and the current silver stage. Silver passes through mining, waiting for a cart and delivery. The thin bar above each completed farm or mine shows time to harvest. The population meter shows occupied housing.
+- **Survival income** arrives every 5 seconds. Gross production is three times the legacy rate. A staffed farm with two peasants produces 72 food per minute before upgrades. Upkeep is still paid once a minute. Silver carts depart every 10 seconds when ore is ready, then take 2–6 seconds to arrive.
+
+## Reading the battlefield
+
+Open **Field Atlas** from the start or pause menu. Select **Units** to compare the silhouettes, training sites and base stats of all 20 human units. Browse the 18 building types in all three cultures, two Hell fortifications and three road pieces. Gold and silver mines and markets are available in survival. The storehouse, smithy, siege yard and dock are displayed in the atlas for legacy siege games.
+
+The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° heading for 2∶1 diamonds. Local roads link the keep, gates and workplaces. They follow the current town layout and give no speed bonus. The plot preview shows the final footprint and platform height. Sloping sites have a horizontal foundation with a retaining wall on the downhill side. Press **Shift + L** to show or hide contour lines. Teal marks the lowland boundary. Gold lines separate higher slopes. One elevation level adds 0.45 tiles of sight to the existing vision radius. Placement shows the height of the anchor cell and the corresponding sight bonus. Terrain type controls travel speed.
+
+## Workers and formations
+
+- Press **I** to cycle villagers, starting with idle workers. **Shift + I** selects them all. Click or box-select workers to give them orders. A mixed box selects soldiers first.
+- Right-click a farm, mine or construction site to assign workers. Right-click open ground to move and wait. Press **A** to return to automatic work.
+- Click a resource building for its current production, staffed positions and incoming workers. Use **+ Worker** and **− Worker** to adjust staffing. Each farm or mine has two positions. A worker starts contributing on arrival.
+- Recruits fill the inner ranks first. Select the keep, barracks, range, stable or siege yard and right-click open ground to rally recruits from that facility. Right-click its footprint to clear the flag. Soldiers pursue nearby enemies and return to their post. A new structure can move a post aside. Right-click to set a new post or press **S** to hold where the troops are.
+
+## The 25-wave match
+
+Wave 1 starts at 0:30. Armies approach the walls in groups from changing flanks. The first wave sends three enemies per kingdom. Scouts can reveal the approach direction. New waves start every 30 seconds, even during combat. Wave 21 begins at 10:30 and wave 25 at 12:30. The clock stops at 20:00. Enemies need time to reach the keeps. The top timer counts down to the deadline.
+
+- **Defender** — Keep your city alive and clear all 25 waves before time expires. One computer kingdom is a traitor. If an ally falls, its future column marches on you until an army order overrides the route.
+- **Traitor** — Protect your own city while bringing down two rival keeps. Your troops still defend your city. The Hell army can also destroy you if you neglect your own defenses.
+
+### War Council
+
+Press **C** to pause and spend your opening point. Gain one more point when waves 5, 10, 15, 20 and 25 start. Unspent points carry over. Each rank stays active when you switch paths. Hover a rank for its rule. Four events arrive on waves 3, 8, 13 and 18. The oldest unanswered event stays on the council screen.
+
+- **Vanguard • Shift + Q** sends selected troops to intercept a formation, or all soldiers when the selection is clear. Press Shift + Q again to recall when at least half are deployed. Land soldiers fight harder beyond ten tiles from the keep.
+- **Bastion • Shift + E** halves incoming building damage for 18 seconds and increases tower range passively. Guard both entrances and watch the flanks. Leave space on the sides for recruits. Friendly archers beside a completed wall, corner or gate hold position and gain one tile of range, two with Crossfire. Elevation level two or more adds another half tile.
+- **Commerce • Shift + R** hires a Spearman and an Archer for 45 gold, 20 food and two population slots. Ming gets a Crossbowman in the second slot. Later ranks strengthen staffed production, markets and contracts.
+
+After eight seconds without damage, assign one worker to a damaged keep, tower, gate, wall or corner. Automatic workers repair after construction and gathering jobs are filled. Repairs restore 8 HP per second, or 16 with Masons. A destroyed building must be rebuilt.
+
+### Dispatches
+
+The left panel estimates the size of the next wave across all four formations. Small means up to 12 enemies, Medium means 13–18 and Massive means 19 or more. Changing the map seed changes the mix of troops and the pattern of forged reports.
+
+As the traitor you see the real count. Select **Small**, **Medium** or **Massive** to send one estimate per wave. Leaving it alone sends the truth. Rivals use these reports to prioritize training until they have 4, 6 or 9 soldiers. An estimate cannot change the roster. The real number is announced when the wave departs.
+
+Dispatch trust starts at 100. A false estimate costs 35 points. An accurate report restores 10 up to 100. Each report is scored once, when verified or when the wave departs. Below 50, computer defenders plan for six troops until a scout verifies the actual threat or trust recovers.
+
+As a defender, **Send scouts** spends 10 gold to reveal the exact count to every kingdom, correct any forgery and lock the report until departure. Save this action for a suspicious estimate when gold is tight.
+
+### The final push
+
+Starting on wave 21 the surviving traitor can focus every invader, including the Tidelord and future reinforcements, on a standing rival. **NE**, **SW** and **SE** show the rival keeps and their health. Pick a new target to redirect the army. Troops regroup and march across the map toward the new target. When their target falls, they head for the weakest surviving rival. Computer traitors focus on your city.
+
+Defenders can **Call volley** once enemies enter a 10-tile radius of their keep. Each living loyal ally contributes 12 damage per shot against each of the five nearest invaders in range. The archers fire every 4 seconds for 20 seconds and can be called again 45 seconds after the order. Time the volley for a dense group. With five or fewer invaders left after wave 25 starts, press **J** to cycle through their positions.
+
+| First wave | Threat | Response |
+|---|---|---|
+| 3 | Iron Ram | Intercept with spears before it hits buildings. |
+| 6 | Bone Hawk | Wardens cover the air above walls. |
+| 9 | Liar | Close the range with cavalry. |
+| 12 | Fallen Knight | Protect archers with spears. |
+| 15 | Pyre Caller | Rush it with cavalry to stop repeated burn damage. |
+| 18 | Frostwing | Keep anti-air units near home. |
+| 21 | Citadel Breaker | Intercept this heavy siege beast with spears. |
+| 24 | Dusk Reaver | Brace for a second charge after each hit. |
+| 25 | Tidelord | At half health the boss strikes every 1.4 seconds instead of 2.4. |
 
 You start with two peasants. They work farms and mines on their own. The three stocks you manage are gold, silver, and food. Food is grown on farms, spent to raise peasants and soldiers, and eaten each minute. See [ECONOMY.md](ECONOMY.md).
 
@@ -14,6 +108,54 @@ The field uses Godot 2D nodes and flat isometric art. Armies have eight-directio
 
 ## Controls
 
-Pan with WASD, drag with the middle mouse button, and zoom with the wheel. Left-click selects, and dragging a box selects several. Shift adds to the selection. Right-click moves or attacks. Soldiers automatically attack enemies in range, then resume their route when the enemy leaves range or falls. While building, left-click places and right-click cancels. Drag with the left button to place a run of wall, and release to build the stretches you can afford. X holds position. Esc clears the selection. Space pauses. H or F returns to your keep. G looks at the Hell city. B is town, N is forts, V is army, and M is navy. F5 saves and F9 loads.
+Press **Tab** to pause and see the field commands and four keeps. Press it again to return to your previous speed and pause state. On Mac, Command also works for Ctrl bindings.
 
-[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. A normal new match uses the 25-wave defense rules. An old save keeps the rules it was played with.
+| Keys | Action |
+|---|---|
+| Q / W / E / R | Town, fortifications, infantry and villagers, cavalry. Shift + W opens the ranged roster. Press Q or W again to cycle affordable plans. |
+| V / C | Research, War Council. Shift + Q / E / R activates the unlocked strategy skills. |
+| K / L | Repair or sell. Hover over a building for the quote. Each repair costs 2 gold per second for up to 20 HP. Click again to stop. A district sale requires a second click within four seconds. |
+| Left-click or drag / Shift | Select one or box-select a squad. Shift adds units. While building, click to place or drag a wall. Right-click cancels placement. |
+| Right-click / Ctrl + Shift + left-click | Right-click ground to march to a post. Right-click an enemy to focus fire. Ctrl + Shift + left-click to stop and fight along the route. |
+| Alt + left-click | Move without stopping to engage. Normal defense resumes on arrival. |
+| Ctrl + left-click / Ctrl + Alt + left-click | Focus an enemy or cover the clicked area. Add Alt to escort an ally or guard an area. |
+| D / G | Deploy in place for 25% less incoming damage and +1 ranged reach, or expand guard sight and pursuit. Press again to release. |
+| X / S | Scatter, or stop and engage only within reach. Stopped workers wait for A. |
+| Z | Start a route. Click to move or target enemies, adding up to 24 extra stops. Press Z again to finish plotting. S clears the orders. |
+| Ctrl + 0–9 / Shift + 0–9 | Assign a group or add your selection. Keep workers separate from soldiers. Tap the digit to select, twice to center. |
+| T / P / Y / U | Match the selected type on screen, select all troops, elites or wounded troops. Double-tap T to match across the map. |
+| M / N / I / Shift + I | Next soldier, previous soldier, cycle workers, select all workers. |
+| A | Resume auto work for selected workers. Otherwise request allied support, available to defenders from wave 21. |
+| Arrows / middle drag / wheel | Pan or zoom. Click the minimap to travel. |
+| H / F / Space / J | Home, toggle follow, go to the latest alert, cycle final invaders. |
+| Ctrl + F1–F4 / F1–F4 | Save a selected building or the current camera view, then recall it. |
+| B / Shift + C | Place a local beacon or show a cheer. F6–F8 and F10–F12 mark local signals for 12 seconds. |
+| Tab / Enter / Home / End | Open the single-player command panel. Click a kingdom to inspect it. |
+| Shift + L / comma / period | Show terrain contours or rotate a selected gate left or right. |
+| Backtick / Esc | Pause or resume. Esc cancels tools, placement or selection, then opens the pause menu. |
+| F5 / F9 | Quick save or load. Saves include groups, bookmarks, queued orders and production remainders. |
+| O | Navy page in legacy siege games. |
+
+[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. Earlier survival saves keep the defender role and move to the 30-second schedule. New saves include current reports, scouting, army orders and volley cooldowns, along with strategy ranks, events and abilities. Survival saves from before the council update receive the points earned by their current wave.
+
+## Rebuilding the sprites
+
+The PNGs in `assets/sprites` are ready to play. The optional offline generator uses Blender 5. The install script uses Python with Pillow and checks all 56 transparent images and pivots before copying. The town pass renders three halls, 24 gate angles and seven scenery sprites. Run these commands from the project folder.
+
+```sh
+blender --background --factory-startup --python tools/architecture/render.py -- ../buildings-30
+python3 tools/architecture/install.py ../buildings-30
+blender --background --factory-startup --python tools/architecture/render.py -- ../buildings-30 town
+python3 tools/architecture/install_town.py ../buildings-30
+```
+
+The atlas and building cards load the same textures as the battlefield. Legacy siege roads are painted in batches by the terrain renderer so diagonal paths and bridges connect over height changes. The standalone road pieces are included for art reuse.
+
+To rebuild the 20 human sheets, use the commands below. The optional second argument to the Blender script is a directory containing the original Hell and navy GLBs. The distributed PNGs already include those units.
+
+```sh
+blender --background --factory-startup --python tools/miniatures/render.py -- ../troops
+python3 tools/miniatures/install.py ../troops
+```
+
+Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.

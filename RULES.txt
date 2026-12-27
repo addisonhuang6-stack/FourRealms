@@ -1,3 +1,7 @@
+# Legacy siege mode
+
+This document covers the original siege mode for older saves. For new matches, see the 25-wave Defender and Traitor rules in README.md.
+
 The numbers in these rules are the source of truth. Factions, the map, the economy, combat, and victory were checked against them. This is the full setup for Four Realms: Hell Gate. One second is one tick. A match has four different kingdoms, seated northwest, northeast, southwest, and southeast. Exactly one of them is the traitor.
 
 ## Victory
@@ -31,7 +35,7 @@ Each kingdom starts with 200 gold, 20 silver, and 0 ore. The population cap is 1
 
 ## Map
 
-The map is 97 by 97. The corner keeps are at (8,8), (88,8), (8,88), and (88,88). The Hell city is centered at (48,48) with a radius of 12 cells. That area does not grow, and players cannot build inside it. The inner court has a radius of 5 cells, and the shield uses that area.
+The map is 193 by 193, four times the area of the original 97 by 97 map. The corner keeps are at (8,8), (184,8), (8,184), and (184,184). The Hell city is centered at (96,96) with a radius of 12 cells. That area does not grow, and players cannot build inside it. The inner court has a radius of 5 cells, and the shield uses that area.
 
 Four trunk roads always run from the corners to the Hell gates. A road over a mountain becomes a pass. A road over water becomes a bridge. The two cells around each keep are forced to grass.
 

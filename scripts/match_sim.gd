@@ -1,8 +1,12 @@
 extends RefCounted
 ## Authoritative match. The view only displays this state.
 
+const Orders = preload("res://scripts/field_orders.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 
+# Remainders are sixtieths of a resource and tenths of refined silver.
+var production_credit := [Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO]
+var refining_credit := [0,0,0,0]
 var tick := 0
 var seed_value := 3
 var kingdoms: Array[String] = ["frank", "byzantine", "arab", "ming"]
@@ -26,6 +30,18 @@ var tidelord_spawned := false
 var doom := Catalog.DOOM
 var next_id := 1
 var terrain: Array = []
+var heights: Array = []
+var fog_visible := PackedByteArray()
+var fog_explored := PackedByteArray()
+var fog_state := PackedByteArray()
+var fog_seen := {}
+var fog_dirty_chunks := {}
+var fog_serial := 0
+var fog_sources := {}
+var fog_lit := PackedInt32Array()
+var fog_changes := PackedInt32Array()
+var fog_previous_serial := -1
+var last_stand := false
 var structures: Array = []
 var actors: Array = []
 var caravans: Array = []
@@ -34,6 +50,11 @@ var hell_keep: Dictionary = {}
 var lanes: Array = []
 var siege_paths: Array = []
 var road_sets: Array = []
+var last_paved: Array[Vector2i] = []
+var studied: Array = [{}, {}, {}, {}]
+var study_id: Array = ["", "", "", ""]
+var study_left: Array = [0, 0, 0, 0]
+const ROAD_LINK := 20
 var log_lines: Array[String] = []
 var permits := {}
 var cooldowns := {}
@@ -45,7 +66,19 @@ var water_paths := {}
 var ai_rally := false
 var default_stance: Array[String] = ["defend", "defend", "defend", "defend"]
 var combat_events: Array = []
+const Town = preload("res://scripts/town.gd")
+const Army = preload("res://scripts/army.gd")
+var field_grid: AStarGrid2D
+const Strategy = preload("res://scripts/strategy.gd")
+var campaign: Dictionary = Strategy.fresh(3)
 var survival := false
+const WavePlan = preload("res://scripts/wave_plan.gd")
+var wave_plans: Array[Dictionary] = []
+var reported_size := -1
+var report_verified := false
+var dispatch_trust := 100
+var army_target := -1
+var volley_ready: Array[int] = [0, 0, 0, 0]
 var wave := 0
 var next_wave_tick := Catalog.WAVE_INTERVAL
 var tactical_grids: Dictionary = {}
@@ -54,12 +87,20 @@ var navy_route_attempts: Dictionary = {}
 var movement_tracks: Dictionary = {}
 
 func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool = false) -> void:
+	studied = [{}, {}, {}, {}]
+	study_id = ["", "", "", ""]
+	study_left = [0, 0, 0, 0]
 	survival = defend_waves
 	seed_value = seed
+	campaign = Strategy.fresh(seed)
 	kingdoms = []
 	for item in kingdom_list:
 		kingdoms.append(str(item))
 	traitor = traitor_seat
+	if survival:
+		for number in range(1, Catalog.WAVE_COUNT + 1):
+			wave_plans.append(WavePlan.build(seed, number))
+		_prepare_dispatch()
 	doom = Catalog.DOOM
 	terrain = _generate(seed)
 	_prepare_tactical_grids()
@@ -81,8 +122,8 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 			lane.append(route[index])
 		lanes.append(lane)
 		var roads := {}
-		for cell in outer:
-			roads[cell] = true
+		if not survival:
+			for cell in outer: roads[cell] = true
 		road_sets.append(roads)
 		var keep_hp := float(Catalog.BUILDINGS["keep"]["hp"])
 		if kingdoms[seat] == "ming":
@@ -102,13 +143,27 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		var origin := Vector2(float(keep["x"]) + 0.5, float(keep["y"]) + 0.5)
 		var dir := (Vector2(Catalog.CENTER, Catalog.CENTER) - origin).normalized()
 		var side := Vector2(-dir.y, dir.x)
-		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 + side.x * 0.45, origin.y + dir.y * 1.45 + side.y * 0.45, seat)
-		_spawn_actor(seat, militia, origin.x + dir.x * 1.45 - side.x * 0.45, origin.y + dir.y * 1.45 - side.y * 0.45, seat)
-		_spawn_actor(seat, str(signature[kingdoms[seat]]), origin.x + dir.x * 1.05, origin.y + dir.y * 1.05, seat)
+		# Use the same grid spacing as the ranks that form in front of the garrison.
+		for offset: int in [1, -1, 0]:
+			var post := origin + dir.sign() * 3.0 + side.sign() * float(offset)
+			_spawn_actor(seat, militia if offset != 0 else str(signature[kingdoms[seat]]), post.x, post.y, seat)
+			actors.back()["post"] = post
+			actors.back()["muster"] = Vector2i(post)
 		for worker in range(Catalog.START_PEASANTS):
 			var sway := (float(worker) - 0.5) * 0.7
-			_spawn_actor(seat, "peasant", origin.x - dir.x * 0.7 + side.x * sway, origin.y - dir.y * 0.7 + side.y * sway, seat)
-	say("Hold your keep and win by clearing wave 25." if survival else "Four kingdoms stand. Hell Gate is at the center of the map. Destroy it and the loyal side wins.")
+			var entry := origin - dir * 2.6 + side * sway
+			if survival:
+				entry = origin + dir.sign() * Vector2(4+worker,1)
+			_spawn_actor(seat,"peasant",entry.x,entry.y,seat)
+		if survival: Town.start(self,seat)
+		else: _grant_opening(seat)
+	_assign_work()
+	_reset_fog()
+	update_fog()
+	if survival:
+		say("Keep your cover. Bring down two rival keeps." if traitor == 0 else "Hold your keep for 25 waves. Reports can be forged.")
+	else:
+		say("Four kingdoms stand. Hell Gate is at the center of the map. Destroy it and the loyal side wins.")
 
 func order(seat: int, kind: String, payload: Dictionary) -> String:
 	if winner != "":
@@ -121,16 +176,30 @@ func step(movement_seconds: float = 1.0) -> void:
 	if winner != "":
 		return
 	combat_events.clear()
+	# Headless callers can advance a whole second. The client streams the
+	# same nine intermediate slices before calling step for the final one.
+	if is_equal_approx(movement_seconds,1.0):
+		for i in range(Catalog.COMBAT_HZ-1):
+			advance_slice(false)
+		movement_seconds=Catalog.SLICE
 	tick += 1
+	_advance_study()
+	if survival: Strategy.tick(self)
 	_ai()
 	if not survival:
 		_open_council()
+	if survival and tick%Catalog.HARVEST_EVERY==0:
+		_income(Catalog.HARVEST_EVERY)
 	_caravans()
 	if tick % Catalog.UPKEEP_EVERY == 0:
-		_income()
+		if not survival: _income()
 		_upkeep()
+	_assign_work()
 	advance_movement(movement_seconds, true)
-	_combat()
+	_raise_sites()
+	Orders.repair_tick(self)
+	update_fog()
+	_combat(movement_seconds,true)
 	_cleanup()
 	_spawns()
 	if not survival:
@@ -154,8 +223,9 @@ func pop_used(seat: int) -> int:
 func pop_cap(seat: int) -> int:
 	var cap := 0
 	for structure in structures:
-		if int(structure["owner"]) == seat and float(structure["hp"]) > 0.0:
+		if int(structure["owner"]) == seat and float(structure["hp"]) > 0.0 and bool(structure.get("built", true)):
 			cap += int(Catalog.BUILDINGS[structure["proto"]]["pop"])
+			if survival and kingdoms[seat] == "sengoku" and structure.proto == "house": cap += 2
 	return cap
 
 func _is_worker(actor: Dictionary) -> bool:
@@ -171,6 +241,12 @@ func food_upkeep_total(seat: int) -> int:
 func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if fallen[seat]:
 		return "That kingdom has already fallen"
+	if kind in ["doctrine", "ability", "event"]:
+		if seat != 0 or not survival: return "War Council unavailable."
+		var branch := int(payload.get("branch", -1))
+		if kind == "doctrine": return Strategy.choose(self, branch)
+		if kind == "ability": return Strategy.use(self, branch, payload.get("ids", []))
+		return Strategy.event_order(self, str(payload.get("id", "")), int(payload.get("option", -1)))
 	if kind == "permit":
 		var other := int(payload.get("target", -1))
 		if other < 0 or other > 3 or other == seat:
@@ -181,13 +257,40 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 			permits.erase(Vector2i(seat, other))
 		return ""
 	if kind == "rally":
+		if survival:
+			ai_rally = false
+			say("%s asks the other kingdoms to hold their cities" % Catalog.SEAT_NAME[seat])
+			return ""
 		ai_rally = true
 		say("%s asks the three kingdoms to march together" % Catalog.SEAT_NAME[seat])
 		return ""
+	if kind=="repair": return Orders.repair(self,seat,int(payload.get("id",-1)))
+	if kind in Orders.STANCES: return Orders.stance(self,seat,kind,payload.get("ids",[]))
+	if kind in ["demolish","rotate_gate"]:
+		return Town.alter(self,seat,kind,payload)
 	if kind == "build":
-		return _build(seat, str(payload["proto"]), int(payload["x"]), int(payload["y"]), int(payload.get("wall_axis", -1)))
+		return _build(seat, str(payload["proto"]), int(payload["x"]), int(payload["y"]), int(payload.get("wall_axis", -1)), int(payload.get("facing",-1)))
+	if kind == "rally_point":
+		var b:=Orders.find(self,payload.id)
+		if b.get("owner")!=seat or b.proto not in ["keep","range","stable","barracks","siege"] or not b.built:
+			return "Choose a completed training building"
+		var point:Vector2i=payload.cell
+		if b.footprint.has_point(point):
+			b.erase("rally_point")
+			return ""
+		if not _peasant_walkable(point.x,point.y):return "Choose open ground for the rally point"
+		for other in structures:
+			if other.owner==seat and other.proto==b.proto:other.erase("rally_point")
+		b.rally_point=point
+		return ""
 	if kind == "train":
 		return _train(seat, str(payload["proto"]))
+	if kind == "research":
+		return _research(seat, str(payload.get("id", "")))
+	if kind == "staff":
+		return _staff_site(seat, payload)
+	if kind == "work":
+		return _order_work(seat, payload)
 	if kind == "tactical":
 		return _order_tactical(seat, payload)
 	if kind == "stance":
@@ -201,7 +304,12 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and (ids.is_empty() or int(actor["id"]) in ids):
 				if _is_worker(actor):
 					continue
+				Orders.clear(actor)
 				actor["stance"] = stance
+				actor.erase("sortie")
+				actor.erase("withdraw")
+				actor.erase("muster")
+				actor["post"] = Vector2(actor.x, actor.y)
 				actor.erase("tactical_path")
 				actor.erase("tactical_target")
 		return ""
@@ -217,11 +325,15 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 			return "That kingdom has fallen"
 		votes[seat] = target
 		return ""
+	if kind == "volley":
+		return _call_volley(seat)
+	if kind == "scout":
+		return _scout(seat)
 	if kind == "traitor":
 		return _traitor(seat, payload)
 	return "Unknown order"
 
-func _build(seat: int, proto: String, x: int, y: int, wall_axis: int = -1) -> String:
+func _build(seat: int, proto: String, x: int, y: int, wall_axis: int = -1, facing: int = -1) -> String:
 	if exiled[seat]:
 		return "An exiled kingdom cannot build"
 	if not Catalog.BUILDINGS.has(proto) or proto == "keep":
@@ -236,20 +348,46 @@ func _build(seat: int, proto: String, x: int, y: int, wall_axis: int = -1) -> St
 	if kingdoms[seat] == "ming" and proto in ["wall", "corner", "gate", "tower", "keep"]:
 		hp *= Catalog.MING_WALL_HP
 	var structure := _add_structure(seat, proto, x, y, hp, Catalog.MAJOR[kingdoms[seat]], -1)
-	if proto == "wall":
+	if survival: _update_tactical_obstacles()
+	if not survival:
+		for cell in _pave_link(seat, structure["footprint"]):
+			last_paved.append(cell)
+	if proto == "gate" and facing in range(8): structure["facing"] = facing
+	if proto == "district": _reserve_district(structure)
+	structure["built"] = false
+	structure["hp"] = maxf(1.0, float(structure["max_hp"]) * 0.12)
+	if proto in ["wall", "gate"]:
 		structure["wall_vertical"] = wall_vertical(seat, Vector2i(x, y)) if wall_axis == -1 else wall_axis == 1
+	_clear_formation_site(structure.footprint)
+	if proto not in ["wall", "corner"]:
+		say("Peasants are raising a %s" % Catalog.BUILDINGS[proto]["name"])
 	return ""
 
 const BUILDING_SIZES := {
-	"keep": Vector2i(2, 2), "farm": Vector2i(2, 2),
-	"barracks": Vector2i(2, 1), "stable": Vector2i(2, 1),
-	"range": Vector2i(2, 1), "siege": Vector2i(2, 2),
-	"market": Vector2i(2, 1), "dock": Vector2i(2, 1),
+	"district": Vector2i(2,2),
+	"keep": Vector2i(4, 4), "farm": Vector2i(4, 4),
+	"barracks": Vector2i(3, 2), "stable": Vector2i(3, 2), "range": Vector2i(3, 2),
+	"smith": Vector2i(2, 2), "store": Vector2i(2, 2),
+	"gold": Vector2i(2, 2), "silver": Vector2i(2, 2),
+	"siege": Vector2i(3, 3), "market": Vector2i(3, 3), "dock": Vector2i(3, 2),
+	"hell_keep": Vector2i(5, 5), "hell_gate": Vector2i(2, 2),
 }
 
 func footprint(proto: String, anchor: Vector2i) -> Rect2i:
 	var size: Vector2i = BUILDING_SIZES.get(proto, Vector2i.ONE)
-	return Rect2i(anchor - Vector2i.ONE if proto == "keep" else anchor, size)
+	if proto == "district": return Rect2i(anchor-Vector2i.ONE,size)
+	if proto == "hell_keep":
+		return Rect2i(anchor - Vector2i(2, 2), size)
+	if proto == "hell_gate":
+		return Rect2i(anchor - Vector2i(int(anchor.x > Catalog.CENTER), int(anchor.y > Catalog.CENTER)), size)
+	if proto != "keep":
+		return Rect2i(anchor, size)
+	var toward_x := signi(Catalog.CENTER - anchor.x)
+	var toward_y := signi(Catalog.CENTER - anchor.y)
+	var back := 1
+	var origin_x := anchor.x - back if toward_x > 0 else anchor.x - (size.x - 1 - back)
+	var origin_y := anchor.y - back if toward_y > 0 else anchor.y - (size.y - 1 - back)
+	return Rect2i(origin_x, origin_y, size.x, size.y)
 
 func occupied_area(structure: Dictionary) -> Rect2i:
 	var anchor := Vector2i(int(structure["x"]), int(structure["y"]))
@@ -257,44 +395,49 @@ func occupied_area(structure: Dictionary) -> Rect2i:
 
 func build_candidates(seat: int, proto: String) -> Dictionary:
 	var candidates := {}
-	var size := footprint(proto, Vector2i.ZERO).size
-	var network := _network(seat)
-	for cell in network:
-		for neighbor in _orthogonal(cell.x, cell.y):
-			for dy in range(size.y):
-				for dx in range(size.x):
-					candidates[neighbor - Vector2i(dx, dy)] = true
-	if winner != "" or fallen[seat] or exiled[seat]: return {}
+	if winner != "" or fallen[seat] or exiled[seat]:
+		return {}
 	var spec: Dictionary = Catalog.BUILDINGS[proto]
-	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]): return {}
-	for cell: Vector2i in candidates.keys():
-		if not _build_site_reason(seat, proto, cell, network).is_empty(): candidates.erase(cell)
+	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]):
+		return {}
+	if proto == "district": return {}
+	var near := _distances_from_city(seat, ROAD_LINK)
+	for cell: Vector2i in near:
+		if _footprint_problem(seat, proto, cell).is_empty():
+			candidates[cell] = true
 	return candidates
 
 func _build_reason(seat: int, proto: String, x: int, y: int) -> String:
-	var reason := _build_site_reason(seat, proto, Vector2i(x, y), _network(seat))
+	if proto=="district": return Town.district_reason(self,seat,Vector2i(x,y))
+	var reason := _build_site_reason(seat, proto, Vector2i(x, y), {})
 	if not reason.is_empty(): return reason
 	var spec: Dictionary = Catalog.BUILDINGS[proto]
 	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]):
 		return "Not enough resources"
 	return ""
 
-func _build_site_reason(seat: int, proto: String, anchor: Vector2i, network: Dictionary) -> String:
+func _build_site_reason(seat: int, proto: String, anchor: Vector2i, _network: Dictionary) -> String:
+	var problem := _footprint_problem(seat, proto, anchor)
+	if not problem.is_empty():
+		return problem
+	if not _peasants_can_reach(seat, footprint(proto, anchor)):
+		return "Your peasants cannot walk there"
+	return ""
+
+func _footprint_problem(seat: int, proto: String, anchor: Vector2i) -> String:
 	var area := footprint(proto, anchor)
-	var connected := false
 	var coastal := false
 	for row in range(area.position.y, area.end.y):
 		for column in range(area.position.x, area.end.x):
 			var reason := _build_cell_reason(proto, column, row)
-			if not reason.is_empty(): return reason
+			if not reason.is_empty():
+				return reason
 			coastal = coastal or _adjacent_water(column, row)
-			for adjacent in _orthogonal(column, row):
-				connected = connected or network.has(adjacent)
 			for other in _foreign_touch(seat, column, row):
 				if not permits.has(Vector2i(int(other), seat)):
 					return "That touches another kingdom. They must allow it"
-	if proto == "dock" and not coastal: return "A dock must touch sea, river, or lake"
-	if not connected: return "Build outward from your own city"
+	if proto == "dock" and not coastal:
+		return "A dock must touch sea, river, or lake"
 	return ""
 
 func wall_vertical(seat: int, cell: Vector2i) -> bool:
@@ -362,6 +505,8 @@ func _build_cell_reason(proto: String, x: int, y: int) -> String:
 		return "That is off the map"
 	if Catalog.in_hell(x, y):
 		return "You cannot build inside the Hell city"
+	var reservation: Dictionary = reserved_ground.get(Vector2i(x,y),{})
+	if not reservation.is_empty() and not reservation.built and reservation.hp>0: return "Reserved for the new district."
 	var ground := str(terrain[y][x])
 	if proto == "dock":
 		if ground in ["sea", "lake", "river", "mountain", "road", "bridge", "pass", "hell"]:
@@ -371,13 +516,17 @@ func _build_cell_reason(proto: String, x: int, y: int) -> String:
 	elif ground == "mountain":
 		if proto != "tower":
 			return "Only a tower can be built on a mountain"
-	elif ground in ["road", "bridge", "pass"]:
+	elif ground in ["road", "bridge", "pass"] and not (survival and proto == "gate" and ground == "road"):
 		return "You cannot build on the trunk road"
 	elif proto == "farm" and ground != "grass":
 		return "A farm must be on grass"
 	if _structure_at(x, y).size() > 0:
 		return "Something is already built here"
 	return ""
+
+func training_site(proto: String) -> String:
+	# Basic bows are available before the advanced range is finished.
+	return "keep" if survival and proto=="archer" else Catalog.UNITS[proto].building
 
 func train_reason(seat: int, proto: String) -> String:
 	if winner != "":
@@ -395,10 +544,10 @@ func train_reason(seat: int, proto: String) -> String:
 		return "That unit is not from this kingdom"
 	if "hell" in unit["tags"]:
 		return "Hell units cannot be recruited"
-	if not _has_building(seat, str(unit["building"])):
-		return "Needs %s" % Catalog.BUILDINGS[str(unit["building"])]["name"]
+	if not _has_building(seat, training_site(mapped), true):
+		return "Needs %s" % Catalog.BUILDINGS[training_site(mapped)]["name"]
 	if pop_used(seat) + int(unit["pop"]) > pop_cap(seat):
-		return "Not enough population"
+		return "Population full · build a House (Q)"
 	var cost := Catalog.sapper_cost(kingdom, mapped)
 	if gold[seat] < cost.x or silver[seat] < cost.y:
 		return "Not enough resources"
@@ -408,7 +557,7 @@ func train_reason(seat: int, proto: String) -> String:
 	if spot == Vector2.ZERO:
 		if "navy" in unit["tags"]:
 			return "A ship must launch from the water beside a dock"
-		return "The keep is gone, so there is nowhere to muster"
+		return "No clear exit beside the keep"
 	return ""
 
 func _train(seat: int, proto: String) -> String:
@@ -417,11 +566,18 @@ func _train(seat: int, proto: String) -> String:
 		return reason
 	var mapped := Catalog.resolve_unit(kingdoms[seat], proto)
 	var cost := Catalog.sapper_cost(kingdoms[seat], mapped)
-	var spot := _spawn_point(seat, mapped)
+	var spot := _spawn_point(seat, mapped, true)
+	_spawn_actor(seat, mapped, spot.x, spot.y, seat)
+	var recruit: Dictionary = actors.back()
+	if _is_worker(recruit):
+		_assign_work()
+	elif recruit.stance == "defend" and not Catalog.has_tag(mapped, "navy"):
+		if not _form_rank(recruit):
+			actors.pop_back()
+			return "No open route to the formation. Clear a path from the keep."
 	gold[seat] -= cost.x
 	silver[seat] -= cost.y
 	food[seat] -= Catalog.food_cost(mapped)
-	_spawn_actor(seat, mapped, spot.x, spot.y, seat)
 	return ""
 
 func _traitor(seat: int, payload: Dictionary) -> String:
@@ -429,6 +585,8 @@ func _traitor(seat: int, payload: Dictionary) -> String:
 		return "That order does not exist"
 	if exiled[seat]:
 		return "An exile can no longer use a blood pact"
+	if survival:
+		return _survival_pact(seat, payload)
 	var action := str(payload["action"])
 	var key := "%d:%s" % [seat, action]
 	if tick < int(cooldowns.get(key, 0)):
@@ -488,6 +646,9 @@ func _ai() -> void:
 		_traitor(traitor, {"action": "skew", "lane": 0})
 
 func _ai_seat(seat: int) -> void:
+	if survival:
+		_ai_defend(seat)
+		return
 	var built := 0
 	for structure in structures:
 		if int(structure["owner"]) == seat and str(structure["proto"]) != "keep" and float(structure["hp"]) > 0.0:
@@ -541,18 +702,194 @@ func _ai_seat(seat: int) -> void:
 	elif gold[seat] >= 15 and pop_used(seat) + 1 <= pop_cap(seat):
 		_train(seat, "militia")
 
+func _ai_defend(seat: int) -> void:
+	if gold[seat] >= 120 and food[seat] >= 70:
+		_ai_study(seat)
+	for actor in actors:
+		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor):
+			continue
+		if str(actor["stance"]) == "siege":
+			actor["stance"] = "defend"
+			actor.erase("tactical_path")
+			actor.erase("tactical_target")
+	if _count_actors(seat, "peasant") == 0 and food[seat] >= Catalog.PEASANT_FOOD:
+		if _train(seat, "peasant") == "":
+			return
+	var plan: Array[String] = []
+	if not _has_building(seat, "farm"):
+		plan.append("farm")
+	if not _has_building(seat, "house"):
+		plan.append("house")
+	if not _has_building(seat, "barracks"):
+		plan.append("barracks")
+	if _count_proto(seat, "tower") < 2:
+		plan.append("tower")
+	if not _has_building(seat, "range"):
+		plan.append("range")
+	if _count_proto(seat, "farm") < 2:
+		plan.append("farm")
+	if not _has_building(seat, "gold"):
+		plan.append("gold")
+	if _count_proto(seat, "farm") < 3:
+		plan.append("farm")
+	var goal := _defense_goal(seat)
+	var thin := _soldier_count(seat) < goal
+	var fed := food[seat] >= food_upkeep_total(seat) + Catalog.FOOD_SOLDIER
+	if thin and fed and gold[seat] >= upkeep_total(seat) + 15 and _ai_train_defender(seat):
+		return
+	var built := 0
+	for structure in structures:
+		if structure.owner==seat and structure.proto!="keep" and not structure.get("granted",false) and structure.hp>0:
+			built += 1
+	if built < 10:
+		for proto in plan:
+			var cell := _ai_spot(seat, proto)
+			if cell.x < 0:
+				continue
+			if _build(seat, proto, cell.x, cell.y) == "":
+				return
+	if fed and (thin or goal > 4):
+		_ai_train_defender(seat)
+
+func _ai_train_defender(seat: int) -> bool:
+	if pop_used(seat) + 1 > pop_cap(seat):
+		return false
+	var archer := Catalog.resolve_unit(kingdoms[seat], "archer")
+	if _has_building(seat, "range") and _count_actors(seat, archer) < 2:
+		return _train(seat, "archer") == ""
+	if _has_building(seat, "barracks"):
+		return _train(seat, "spear") == ""
+	return _train(seat, "militia") == ""
+
+func _ai_study(seat: int) -> void:
+	if str(study_id[seat]) != "":
+		return
+	for id in ["wheelbarrow", "horse_collar", "heavy_plow", "forging", "squires", "masonry"]:
+		if _research(seat, id) == "":
+			return
+
+func _knows(seat: int, id: String) -> bool:
+	if seat < 0 or seat > 3 or studied.is_empty():
+		return false
+	return bool(studied[seat].get(id, false))
+
+func research_reason(seat: int, id: String) -> String:
+	if not Catalog.TECHS.has(id):
+		return "That study does not exist"
+	if _knows(seat, id):
+		return "Already studied"
+	if str(study_id[seat]) != "":
+		return "A study is already underway"
+	var spec: Dictionary = Catalog.TECHS[id]
+	var need := str(spec["need"])
+	if need != "" and not _knows(seat, need):
+		return "Study %s first" % Catalog.TECHS[need]["name"]
+	var building := str(spec["building"])
+	if not _has_building(seat, building, true):
+		return "Needs a finished %s" % Catalog.BUILDINGS[building]["name"]
+	var extra := str(spec["also"])
+	if extra != "" and not _has_building(seat, extra, true):
+		return "Needs a finished %s" % Catalog.BUILDINGS[extra]["name"]
+	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]) or food[seat] < int(spec["food"]):
+		return "Not enough resources"
+	return ""
+
+func _research(seat: int, id: String) -> String:
+	var reason := research_reason(seat, id)
+	if reason != "":
+		return reason
+	var spec: Dictionary = Catalog.TECHS[id]
+	gold[seat] -= int(spec["gold"])
+	silver[seat] -= int(spec["silver"])
+	food[seat] -= int(spec["food"])
+	study_id[seat] = id
+	study_left[seat] = int(spec["seconds"])
+	say("%s begins studying %s" % [Catalog.SEAT_NAME[seat], spec["name"]])
+	return ""
+
+func _advance_study() -> void:
+	for seat in range(4):
+		if str(study_id[seat]) == "":
+			continue
+		study_left[seat] = int(study_left[seat]) - 1
+		if int(study_left[seat]) > 0:
+			continue
+		var id := str(study_id[seat])
+		study_id[seat] = ""
+		study_left[seat] = 0
+		studied[seat][id] = true
+		if id == "masonry":
+			for structure in structures:
+				if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
+					continue
+				structure["max_hp"] = float(structure["max_hp"]) * 1.2
+				structure["hp"] = float(structure["hp"]) * 1.2
+		say("%s finishes %s" % [Catalog.SEAT_NAME[seat], Catalog.TECHS[id]["name"]])
+
+func _farm_food(seat: int, workers: int) -> int:
+	var each := Catalog.PEASANT_FARM_FOOD
+	if survival and seat == 0 and campaign.ranks[2] >= 2: each += 4
+	if _knows(seat, "wheelbarrow"):
+		each += 2
+	var total := Catalog.FARM_FOOD + workers * each
+	if _knows(seat, "horse_collar"):
+		total += 4
+	if _knows(seat, "heavy_plow"):
+		total += 6
+	return total
+
+func _mine_gold(seat: int, workers: int) -> int:
+	var each := Catalog.PEASANT_MINE_GOLD
+	if survival and seat == 0 and campaign.ranks[2] >= 2: each += 4
+	if _knows(seat, "wheelbarrow"):
+		each += 2
+	return _gold_base(seat) + workers * each
+
+func _soldier_count(seat: int) -> int:
+	var count := 0
+	for actor in actors:
+		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor):
+			continue
+		if Catalog.has_tag(str(actor["proto"]), "navy"):
+			continue
+		count += 1
+	return count
+
 func _ai_spot(seat: int, proto: String) -> Vector2i:
 	var spec: Dictionary = Catalog.BUILDINGS[proto]
 	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]): return Vector2i(-1,-1)
 	var candidates := {}
 	var network := _network(seat)
+	var tower_count := _count_proto(seat,"tower")
 	for cell in network:
 		for next in _orthogonal(cell.x,cell.y): candidates[next] = true
+	var passable := {}
+	if survival:
+		for site in structures:
+			if site.owner!=seat or site.hp<=0 or site.proto!="gate": continue
+			for next in _orthogonal(site.x,site.y): passable[next]=true
 	var best := Vector2i(-1,-1)
 	var best_score := 999999
 	for cell in candidates:
+		if survival and proto != "tower" and (cell.x<=0 or cell.y<=0 or cell.x>=Catalog.SIZE-1 or cell.y>=Catalog.SIZE-1): continue
+		if survival:
+			var footprint_area := footprint(proto,cell)
+			var obstructs := false
+			for point in passable:
+				if footprint_area.has_point(point):
+					obstructs = true
+					break
+			if obstructs: continue
 		if _build_site_reason(seat, proto, cell, network) != "": continue
 		var score := absi(cell.x-Catalog.CENTER)+absi(cell.y-Catalog.CENTER)
+		if survival:
+			var keep: Vector2i = Catalog.CORNERS[seat]
+			var forward := (Vector2i.ONE*Catalog.CENTER-keep).sign()
+			var post := keep+forward*4
+			if proto=="tower":
+				post += Vector2i(forward.x,-forward.y)*(3 if tower_count%2==0 else -3)
+			else: post = keep-forward*3
+			score = cell.distance_squared_to(post)
 		if score < best_score:
 			best_score = score
 			best = cell
@@ -566,64 +903,53 @@ func _count_proto(seat: int, proto: String) -> int:
 	return count
 
 func worker_slots(seat: int) -> Dictionary:
-	# The single source of truth for who works where. Payout and every preview
-	# call this, so the number on screen is the number the farm actually pays.
-	var free := {}
-	for structure in structures:
-		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
-			continue
-		var proto := str(structure["proto"])
-		if proto == "farm" or proto == "gold" or proto == "silver":
-			free[int(structure["id"])] = Catalog.WORKER_SLOTS
+	# Only people already at a resource plot contribute to the displayed payout.
 	var assigned := {}
 	for actor in actors:
-		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or str(actor["proto"]) != "peasant":
-			continue
-		var px := float(actor["x"])
-		var py := float(actor["y"])
-		var best := -1
-		var best_d := INF
-		for structure in structures:
-			var id := int(structure["id"])
-			if int(free.get(id, 0)) <= 0:
-				continue
-			var d := Vector2(float(structure["x"]) + 0.5 - px, float(structure["y"]) + 0.5 - py).length()
-			if d < best_d:
-				best_d = d
-				best = id
-		if best < 0:
-			continue
-		free[best] = int(free[best]) - 1
-		assigned[best] = int(assigned.get(best, 0)) + 1
+		if actor.owner != seat or actor.hp <= 0 or actor.aboard != 0 or not actor.get("working", false): continue
+		if int(actor.get("build_id", -1)) >= 0 or not _at_job(actor): continue
+		var id := int(actor.get("job_id", -1))
+		if id >= 0: assigned[id] = int(assigned.get(id, 0)) + 1
 	return assigned
 
 func _gold_base(seat: int) -> int:
 	return Catalog.MINE_GOLD_ARAB if kingdoms[seat] == "arab" else Catalog.MINE_GOLD
 
-func _income() -> void:
+func market_yield(seat: int) -> int:
+	return Catalog.MARKET_GOLD + (12 if survival and seat == 0 and campaign.ranks[2] >= 3 else 0)
+
+func production_scale() -> int:
+	return Catalog.PRODUCTION_SCALE if survival else 1
+
+func harvest_period() -> int:
+	return Catalog.HARVEST_EVERY if survival else Catalog.UPKEEP_EVERY
+
+func cart_period() -> int:
+	return Catalog.EXPRESS_EVERY if survival else Catalog.CARAVAN_EVERY
+
+func cart_travel(seat: int) -> int:
+	if survival:
+		return Catalog.EXPRESS_TRAVEL-2*int(kingdoms[seat]=="arab")-2*int(_kinship(seat))
+	return Catalog.CARAVAN_TRAVEL-8*int(_kinship(seat))
+
+func silver_delivery(seat: int, cargo: int) -> int:
+	if not survival or kingdoms[seat]=="persian": return Catalog.silver_from_ore(kingdoms[seat],cargo)
+	return (cargo*7+int(refining_credit[seat]))/10
+
+func next_payment(seat: int, seconds: int) -> Vector3i:
+	var rates := Vector3i(income_total(seat),income_food_total(seat),income_ore_total(seat))
+	return (production_credit[seat]+rates*seconds)/Catalog.UPKEEP_EVERY
+
+func _income(seconds: int = Catalog.UPKEEP_EVERY) -> void:
 	for seat in range(4):
-		if fallen[seat] or exiled[seat]:
-			continue
-		var crew := worker_slots(seat)
-		for structure in structures:
-			if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
-				continue
-			var proto := str(structure["proto"])
-			var workers := int(crew.get(int(structure["id"]), 0))
-			if proto == "keep":
-				gold[seat] += Catalog.KEEP_GOLD_BYZANTINE if kingdoms[seat] == "byzantine" else Catalog.KEEP_GOLD
-			elif proto == "farm":
-				food[seat] += Catalog.FARM_FOOD + workers * Catalog.PEASANT_FARM_FOOD
-			elif proto == "gold":
-				gold[seat] += _gold_base(seat) + workers * Catalog.PEASANT_MINE_GOLD
-			elif proto == "market":
-				gold[seat] += Catalog.MARKET_GOLD
-			elif proto == "silver":
-				ore[seat] += Catalog.MINE_ORE + workers * Catalog.PEASANT_MINE_ORE
-		for actor in actors:
-			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and str(actor["proto"]) == "sig-arab-dhow":
-				gold[seat] += 8
-				break
+		if fallen[seat] or exiled[seat]: continue
+		var rates := Vector3i(income_total(seat),income_food_total(seat),income_ore_total(seat))
+		var credited: Vector3i = production_credit[seat]+rates*seconds
+		var earned := credited/Catalog.UPKEEP_EVERY
+		production_credit[seat]=credited-earned*Catalog.UPKEEP_EVERY
+		gold[seat]+=earned.x
+		food[seat]+=earned.y
+		ore[seat]+=earned.z
 
 func income_food_total(seat: int) -> int:
 	if fallen[seat] or exiled[seat]:
@@ -631,10 +957,10 @@ func income_food_total(seat: int) -> int:
 	var result := 0
 	var crew := worker_slots(seat)
 	for structure in structures:
-		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != "farm":
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or not bool(structure.get("built", true)) or str(structure["proto"]) != "farm":
 			continue
-		result += Catalog.FARM_FOOD + int(crew.get(int(structure["id"]), 0)) * Catalog.PEASANT_FARM_FOOD
-	return result
+		result += _farm_food(seat, int(crew.get(int(structure["id"]), 0)))
+	return result*production_scale()
 
 func income_ore_total(seat: int) -> int:
 	if fallen[seat] or exiled[seat]:
@@ -642,10 +968,10 @@ func income_ore_total(seat: int) -> int:
 	var result := 0
 	var crew := worker_slots(seat)
 	for structure in structures:
-		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != "silver":
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or not bool(structure.get("built", true)) or str(structure["proto"]) != "silver":
 			continue
 		result += Catalog.MINE_ORE + int(crew.get(int(structure["id"]), 0)) * Catalog.PEASANT_MINE_ORE
-	return result
+	return result*production_scale()
 
 func _upkeep() -> void:
 	for seat in range(4):
@@ -675,31 +1001,32 @@ func _upkeep() -> void:
 			food[seat] = 0
 
 func _caravans() -> void:
-	if tick % Catalog.CARAVAN_EVERY == 0:
+	if tick % cart_period() == 0:
 		for seat in range(4):
 			if fallen[seat] or exiled[seat] or ore[seat] <= 0:
 				continue
-			var travel := Catalog.CARAVAN_TRAVEL
-			if _kinship(seat):
-				travel = maxi(10, travel - 8)
+			var travel := cart_travel(seat)
 			var amount := ore[seat]
 			ore[seat] = 0
 			var skimmed := skim_next[seat]
 			skim_next[seat] = false
 			if skimmed:
 				amount -= maxi(1, int(amount * 15 / 100.0))
-			caravans.append({"owner": seat, "ore": maxi(0, amount), "arrive": tick + travel, "skimmed": skimmed})
+			caravans.append({"owner": seat, "sent": tick, "ore": maxi(0, amount), "arrive": tick + travel, "skimmed": skimmed})
 	var still: Array = []
 	for caravan in caravans:
 		if int(caravan["arrive"]) > tick:
 			still.append(caravan)
 			continue
 		var owner := int(caravan["owner"])
-		var gained := Catalog.silver_from_ore(kingdoms[owner], int(caravan["ore"]))
+		var gained := silver_delivery(owner,int(caravan.ore))
+		if survival and kingdoms[owner]!="persian":
+			refining_credit[owner]=(refining_credit[owner]+int(caravan.ore)*7)%10
 		silver[owner] += gained
+		if survival and owner == 0 and campaign.ranks[2] >= 4 and gained > 0: gold[owner] += 15
 		if caravan["skimmed"]:
 			say("The %s silver cart comes up short and delivers %d silver" % [Catalog.SEAT_NAME[owner], gained])
-		else:
+		elif owner==0 or not survival:
 			say("The %s silver cart delivers %d silver" % [Catalog.SEAT_NAME[owner], gained])
 	caravans = still
 
@@ -726,10 +1053,15 @@ func _prepare_tactical_grids() -> void:
 						grid.set_point_solid(Vector2i(x, y))
 		tactical_grids[profile] = grid
 
+	if survival:
+		# The marching grid only knows natural obstacles. Fortifications remain attackable.
+		field_grid = Army.navigation(terrain)
+
 func _update_tactical_obstacles() -> void:
 	var occupied := {}
 	for building in structures:
 		if float(building["hp"]) <= 0.0: continue
+		if survival and building.owner >= 0 and building.proto == "gate" and building.built: continue
 		var area := occupied_area(building)
 		for y in range(area.position.y, area.end.y):
 			for x in range(area.position.x, area.end.x):
@@ -748,7 +1080,7 @@ func _update_tactical_obstacles() -> void:
 				grid.set_point_solid(cell)
 	tactical_obstacles = occupied
 
-func _order_tactical(seat: int, payload: Dictionary) -> String:
+func _order_tactical(seat: int, payload: Dictionary, reuse_grid := false) -> String:
 	var destination: Vector2i = payload["cell"]
 	if not Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(destination):
 		return "Choose a place on the map"
@@ -756,48 +1088,74 @@ func _order_tactical(seat: int, payload: Dictionary) -> String:
 	for id in payload["ids"]:
 		selected[int(id)] = true
 	var target_id := int(payload.get("target", -1))
-	_update_tactical_obstacles()
+	var slots:Dictionary={}
+	if target_id<0 and not payload.has("sortie") and payload.get("mode","advance") in ["advance","move"]:
+		slots=Orders.formation(self,seat,selected,destination)
+	if not reuse_grid: _update_tactical_obstacles()
 	var reserved := {}
 	var issued := 0
 	for actor in actors:
 		if int(actor["owner"]) != seat or not selected.has(int(actor["id"])) or float(actor["hp"]) <= 0 or int(actor["aboard"]) != 0:
 			continue
+		var slot:Vector2i=slots.get(actor.id,destination)
+		slot=slot.clamp(Vector2i.ZERO,Vector2i.ONE*(Catalog.SIZE-1))
+		if payload.get("append",false) and (actor.has("tactical_path") or actor.get("priority",false)):
+			var leg:=payload.duplicate()
+			leg.cell=slot
+			if Orders.queue_leg(actor,leg): issued+=1
+			continue
 		var grid: AStarGrid2D = tactical_grids[_tactical_profile(actor["proto"])]
 		var start := Vector2i(floori(float(actor["x"])), floori(float(actor["y"])))
 		if not grid.is_in_boundsv(start):
 			continue
-		var was_solid := grid.is_point_solid(start)
-		grid.set_point_solid(start, false)
+		var opened:=_open_exit(grid,start)
 		var cells: Array[Vector2i] = []
 		for radius in range(5):
-			for y in range(-radius, radius + 1):
-				for x in range(-radius, radius + 1):
-					if maxi(absi(x), absi(y)) != radius:
-						continue
-					var goal := destination + Vector2i(x, y)
-					if not grid.is_in_boundsv(goal) or grid.is_point_solid(goal) or reserved.has(goal):
-						continue
-					cells = grid.get_id_path(start, goal)
-					if not cells.is_empty():
-						reserved[goal] = true
-						break
-				if not cells.is_empty(): break
-			if not cells.is_empty(): break
-		grid.set_point_solid(start, was_solid)
+			var ring:Array[Vector2i]=[]
+			for y in range(-radius, radius+1):
+				for x in range(-radius, radius+1):
+					if maxi(absi(x),absi(y))!=radius:continue
+					var goal:=slot+Vector2i(x,y)
+					if grid.is_in_boundsv(goal) and not grid.is_point_solid(goal) and not reserved.has(goal):
+						ring.append(goal)
+			ring.sort_custom(func(a,b):return a.distance_squared_to(start)<b.distance_squared_to(start))
+			for goal in ring:
+				cells=grid.get_id_path(start,goal)
+				if not cells.is_empty():
+					reserved[goal]=true
+					break
+			if not cells.is_empty():break
+		for cell in opened:grid.set_point_solid(cell)
 		if cells.is_empty():
 			continue
-		cells.pop_front()
+		# A same-cell order still has a destination and may need to center the unit.
+		if cells.size()>1: cells.pop_front()
+		Orders.set_leg(actor,payload)
+		actor.erase("muster")
+		if _is_worker(actor):
+			_clear_job(actor)
+			actor.erase("manual_job")
+			actor["manual_idle"] = true
 		actor["stance"] = "defend"
+		actor["sortie"] = payload.get("sortie",false)
+		actor["withdraw"] = payload.has("sortie") and not actor.sortie
 		actor["tactical_path"] = cells
 		actor["tactical_index"] = 0
-		actor["tactical_target"] = target_id
+		actor["tactical_target"] = -1 if _is_worker(actor) else target_id
 		issued += 1
 	return "" if issued > 0 else "The selected troops cannot reach that place"
 
 func _move() -> void:
 	advance_movement(1.0, true)
 
-func advance_movement(seconds: float, end_of_tick: bool = false) -> void:
+func advance_slice(reset_events:=true) -> void:
+	if reset_events: combat_events.clear()
+	var before:=combat_events.size()
+	advance_movement(Catalog.SLICE,false,true)
+	if combat_events.size()>before: _cleanup()
+	update_fog()
+
+func advance_movement(seconds: float, end_of_tick: bool = false, resolve_attacks:=false) -> void:
 	movement_tracks.clear()
 	if not winner.is_empty(): return
 	_index_combat_positions()
@@ -813,6 +1171,8 @@ func advance_movement(seconds: float, end_of_tick: bool = false) -> void:
 			sectors[previous].erase(id)
 			if not sectors.has(current): sectors[current] = {}
 			sectors[current][id] = actor
+	# Reuse the spatial index already updated by movement.
+	if resolve_attacks: _combat(seconds,false)
 	_clear_combat_index()
 	if end_of_tick:
 		_carriers()
@@ -820,23 +1180,126 @@ func advance_movement(seconds: float, end_of_tick: bool = false) -> void:
 func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0:
 		return
+	if int(actor.get("depart", 0)) > tick and not actor.has("return_path"): return
 	var proto := str(actor["proto"])
+	if survival and actor.owner<0:
+		if not _acquire(actor).is_empty(): return
+		if not actor.has("raid_path") and not actor.has("return_path"):
+			Army.retarget(self,actor,actor.lane)
+		var route: Array = actor.get("raid_path",actor.get("return_path",[]))
+		_follow_route(actor,route,"waypoint",seconds,true)
+		return
+	if actor.has("return_path"):
+		var retreat: Array = actor["return_path"]
+		_follow_route(actor, retreat, "waypoint", seconds, true)
+		if int(actor["waypoint"]) >= retreat.size():
+			actor.erase("return_path")
+			actor["waypoint"] = 0
+		return
+	if actor.get("halted",false) or actor.get("deployed",false): return
+	if actor.has("priority") or actor.has("escort"): Orders.track(self,actor)
 	if actor.has("tactical_path"):
-		if not _acquire(actor).is_empty():
+		if not _is_worker(actor) and not actor.get("withdraw",false) and not _acquire(actor).is_empty():
 			return
 		var route: Array = actor["tactical_path"]
+		if not route.is_empty() and actor.tactical_index<route.size():
+			var next:Vector2i=route[actor.tactical_index]
+			var grid:AStarGrid2D=tactical_grids[_tactical_profile(proto)]
+			if grid.is_point_solid(next):
+				# A new site may invalidate a route between two movement samples.
+				var start:=Vector2i(actor.x,actor.y)
+				var opened:=_open_exit(grid,start)
+				var path:=grid.get_id_path(start,route.back())
+				for cell in opened:grid.set_point_solid(cell)
+				if path.is_empty():
+					Orders.advance_leg(self,actor)
+					return
+				path.pop_front()
+				actor.tactical_path=path
+				actor.tactical_index=0
+				route=path
 		_follow_route(actor, route, "tactical_index", seconds)
 		if int(actor["tactical_index"]) >= route.size():
-			actor.erase("tactical_path")
+			Orders.advance_leg(self,actor)
 		return
 	if Catalog.has_tag(proto, "navy"):
 		_move_navy(actor, seconds)
 		return
 	if int(actor["owner"]) >= 0 and str(actor["stance"]) != "siege":
+		if _is_worker(actor):
+			_work_step(actor, seconds)
+		elif survival and not Catalog.has_tag(proto, "navy"):
+			_hold_ground(actor, seconds)
 		return
 	if not _acquire(actor).is_empty():
 		return
 	_follow_route(actor, _path_for(actor), "waypoint", seconds, survival and int(actor["owner"]) < 0)
+
+func _hold_ground(actor: Dictionary, seconds: float) -> void:
+	if not actor.has("post"):
+		actor["post"] = Vector2(float(actor["x"]), float(actor["y"]))
+	var post: Vector2 = actor["post"]
+	if not _acquire(actor).is_empty():
+		return
+	if actor.has("ground_focus"): return
+	if Catalog.has_tag(actor.proto,"ranged") and _by_wall(actor) and not actor.get("alert",false): return
+	var radius:=12.0 if actor.get("alert",false) else (attack_range(actor) if actor.get("posted",false) else 9.0)
+	var dest := post
+	var nearest := INF
+	var spot := post
+	for other in _nearby(post.x, post.y, radius, actor_sectors[1], actors):
+		if int(other["owner"]) >= 0 or float(other["hp"]) <= 0.0:
+			continue
+		var place := Vector2(float(other["x"]), float(other["y"]))
+		var gap := place.distance_to(post)
+		if gap <= radius and gap < nearest:
+			nearest = gap
+			spot = place
+	if nearest < INF:
+		var reach := attack_range(actor)
+		if Vector2(float(actor["x"]), float(actor["y"])).distance_to(spot) > reach:
+			dest = spot
+	_step_toward(actor, dest, seconds)
+
+func _step_toward(actor: Dictionary, dest: Vector2, seconds: float) -> void:
+	var position := Vector2(float(actor["x"]), float(actor["y"]))
+	if position.distance_to(dest) <= 0.2:
+		return
+	var proto := str(actor["proto"])
+	var direction := dest - position
+	var probe := position + direction.normalized() * 0.45
+	var ahead := Vector2i(floori(probe.x), floori(probe.y))
+	var factor := Catalog.move_factor(_terrain_at(ahead.x, ahead.y), proto)
+	if factor <= 0.0 or _ground_block(actor, ahead.x, ahead.y):
+		if survival and actor.owner>=0 and not Catalog.has_tag(proto,"ranged"):
+			_guard_detour(actor,position,dest,seconds)
+		return
+	var velocity := _travel_speed(actor) * factor
+	var next := position.move_toward(dest, velocity * seconds)
+	if survival and _ground_block(actor,floori(next.x),floori(next.y)): return
+	actor["x"] = next.x
+	actor["y"] = next.y
+	movement_tracks[int(actor["id"])] = PackedVector3Array([Vector3(next.x, next.y, 1.0)])
+
+func _guard_detour(actor: Dictionary, position: Vector2, dest: Vector2, seconds: float) -> void:
+	var start := Vector2i(position)
+	var goal := Vector2i(dest)
+	if actor.get("detour_tick",-1)!=tick or actor.get("detour_start")!=start:
+		actor["detour_tick"]=tick
+		actor["detour_start"]=start
+		actor.erase("detour_next")
+		var grid: AStarGrid2D=tactical_grids[_tactical_profile(actor.proto)]
+		if not grid.is_in_boundsv(goal) or grid.is_point_solid(goal): return
+		var route := grid.get_id_path(start,goal)
+		if route.size()<2 or route.size()>20: return
+		actor["detour_next"]=route[1]
+	if actor.has("detour_next"):
+		var cell: Vector2i=actor.detour_next
+		if _ground_block(actor,cell.x,cell.y): return
+		var next := position.move_toward(Vector2(cell)+Vector2.ONE*.5,_travel_speed(actor)*seconds)
+		actor.x=next.x
+		actor.y=next.y
+		movement_tracks[actor.id] = PackedVector3Array([Vector3(next.x,next.y,1.0)])
 
 func _move_navy(actor: Dictionary, seconds: float) -> void:
 	if int(actor["owner"]) >= 0 and str(actor["stance"]) != "siege":
@@ -855,7 +1318,17 @@ func _move_navy(actor: Dictionary, seconds: float) -> void:
 func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: float, use_bridged_passes: bool = false) -> bool:
 	var index := int(actor[cursor])
 	var proto: String = actor["proto"]
-	var speed := float(Catalog.UNITS[proto]["speed"])
+	var speed := _travel_speed(actor)
+	if actor.has("return_path"):
+		speed *= 1.5
+		if survival and actor.owner<0 and Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[actor.lane]))>18*18:
+			speed=maxf(speed,1.5)
+	if actor.has("pace") and Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[actor.lane])) > 14*14:
+		speed = actor.pace
+	if survival and int(actor.owner) < 0 and wave == Catalog.WAVE_COUNT and not actor.has("pace"):
+		var distance := Vector2(actor.x,actor.y).distance_to(Vector2(Catalog.CORNERS[actor.lane]))
+		if distance > 18.0:
+			speed = maxf(speed, 1.65 if last_stand else .88)
 	var elapsed := 0.0
 	var position := Vector2(float(actor["x"]), float(actor["y"]))
 	var track := PackedVector3Array()
@@ -866,6 +1339,8 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 		var factor := Catalog.move_factor(_terrain_at(cell.x, cell.y), proto)
 		if factor <= 0.0 and use_bridged_passes:
 			factor = Catalog.move_factor("bridge", proto)
+		if survival and use_bridged_passes and factor > 0.0 and actor.owner < 0:
+			factor = maxf(factor, .93)
 		if factor <= 0.0 or _ground_block(actor, cell.x, cell.y):
 			blocked = true
 			break
@@ -890,48 +1365,144 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 	actor[cursor] = route.size() if blocked and cursor == "tactical_index" else index
 	return not blocked
 
-func _combat() -> void:
-	_index_combat_positions()
+func _travel_speed(actor: Dictionary) -> float:
+	var proto := str(actor["proto"])
+	var speed := float(Catalog.UNITS[proto]["speed"]) * Catalog.MOVE_SCALE
+	var seat := int(actor.get("owner", -1))
+	if Catalog.has_tag(proto, "hell") or Catalog.has_tag(proto, "siege") or Catalog.has_tag(proto, "navy"):
+		return speed
+	if Catalog.has_tag(proto, "cavalry"):
+		speed *= 1.25
+		if _knows(seat, "husbandry"):
+			speed *= 1.2
+	elif Catalog.has_tag(proto, "infantry"):
+		speed *= 1.75
+		if _knows(seat, "squires"):
+			speed *= 1.15
+	elif Catalog.has_tag(proto, "worker"):
+		speed *= 1.35
+		if _knows(seat, "wheelbarrow"):
+			speed *= 1.3
+	return speed
+
+func supporting_allies(seat: int) -> int:
+	var count := 0
+	for other in range(4):
+		if other != seat and other != traitor and not fallen[other] and not exiled[other]:
+			count += 1
+	return count
+
+func _volley_targets(seat: int) -> Array:
+	var targets := []
+	var center := Vector2(Catalog.CORNERS[seat]) + Vector2(0.5, 0.5)
+	for actor in actors:
+		if int(actor["owner"]) < 0 and float(actor["hp"]) > 0.0:
+			var point := Vector2(float(actor["x"]), float(actor["y"]))
+			if center.distance_squared_to(point) <= Catalog.VOLLEY_RANGE * Catalog.VOLLEY_RANGE:
+				targets.append(actor)
+	return targets
+
+func _call_volley(seat: int) -> String:
+	if not survival or wave < Catalog.COMMAND_WAVE or seat == traitor or exiled[seat]:
+		return "Allied support is unavailable"
+	if supporting_allies(seat) == 0:
+		return "No loyal allies remain"
+	if tick < volley_ready[seat]:
+		return "Allied archers are reloading"
+	if _volley_targets(seat).is_empty():
+		return "Wait until enemies are within %d tiles of your keep" % Catalog.VOLLEY_RANGE
+	volley_ready[seat] = tick + Catalog.VOLLEY_RELOAD
+	say("Allied archers cover the %s keep for %ds." % [Catalog.SEAT_NAME[seat], Catalog.VOLLEY_DURATION])
+	return ""
+
+func _allied_volleys() -> void:
+	for seat in range(4):
+		if seat == traitor or fallen[seat] or exiled[seat]: continue
+		if tick >= volley_ready[seat] and not human[seat] and army_target == seat and _volley_targets(seat).size() >= 6:
+			_call_volley(seat)
+		var elapsed := tick + Catalog.VOLLEY_RELOAD - volley_ready[seat]
+		if elapsed <= 0 or elapsed > Catalog.VOLLEY_DURATION or (elapsed - 1) % 4 != 0:
+			continue
+		var damage := Catalog.VOLLEY_DAMAGE * supporting_allies(seat)
+		if damage <= 0: continue
+		var source := int(_keep(seat)["id"])
+		var targets := _volley_targets(seat)
+		var center := Vector2(Catalog.CORNERS[seat]) + Vector2.ONE * .5
+		targets.sort_custom(func(a,b): return center.distance_squared_to(Vector2(a.x,a.y)) < center.distance_squared_to(Vector2(b.x,b.y)))
+		for target in targets.slice(0, Catalog.VOLLEY_TARGETS):
+			var dealt := minf(float(target.hp), damage)
+			target["hp"] = float(target["hp"]) - damage
+			combat_events.append({"from": source, "to": int(target["id"]), "amount": dealt, "volley": true})
+			if float(target["hp"]) <= 0.0: _bounty(target, seat)
+
+func tower_stats(seat: int, cell: Vector2i) -> Dictionary:
+	var rank: int = campaign.ranks[1] if survival and seat==0 else 0
+	var fort := int(_knows(seat,"fortified_tower"))
+	var reach := Catalog.TOWER_RANGE+int(rank>=1)+fort
+	var damage := Catalog.TOWER_DAMAGE+4*int(rank>=3)+3*fort
+	if rank>=5 and campaign.brace>0 and tick<=campaign.brace: damage*=2
+	if cell.x>=0 and _terrain_at(cell.x,cell.y) in ["mountain","pass"]: reach+=1.2
+	return {"reach":reach,"damage":damage,"period":2 if rank>=4 else Catalog.TOWER_PERIOD}
+
+func attack_interval(proto:String,owner:int,enraged:=false)->float:
+	var interval:float=Catalog.UNITS[proto].period
+	if proto=="hell-tidelord" and enraged: return 0.9
+	if survival and owner==0 and campaign.ranks[0]>=4 and not Catalog.has_tag(proto,"ranged") and not Catalog.has_tag(proto,"siege"):
+		return roundi(interval*.8*Catalog.COMBAT_HZ)/float(Catalog.COMBAT_HZ)
+	return interval
+
+# Towers, burn, special volleys and the economy still run on whole seconds.
+func _second_attacks(pending:Array[Dictionary])->void:
 	for structure in structures:
-		if str(structure["proto"]) != "tower" or float(structure["hp"]) <= 0.0 or int(structure["owner"]) < 0:
+		if str(structure["proto"]) != "tower" or float(structure["hp"]) <= 0.0 or int(structure["owner"]) < 0 or not bool(structure.get("built", true)):
 			continue
 		if int(structure["cooldown"]) > 0:
 			structure["cooldown"] = int(structure["cooldown"]) - 1
 			if int(structure["cooldown"]) > 0:
 				continue
-		var reach := Catalog.TOWER_RANGE
-		if _terrain_at(int(structure["x"]), int(structure["y"])) in ["mountain", "pass"]:
-			reach += 1.2
+		var stats := tower_stats(structure.owner,Vector2i(structure.x,structure.y))
+		var reach: float = stats.reach
+		var shot: float = stats.damage
 		var target := _nearest_actor(float(structure["x"]) + 0.5, float(structure["y"]) + 0.5, reach, int(structure["owner"]))
 		if target.is_empty():
 			continue
-		target["hp"] = float(target["hp"]) - float(Catalog.TOWER_DAMAGE)
-		combat_events.append({"from": int(structure["id"]), "to": int(target["id"]), "amount": Catalog.TOWER_DAMAGE})
-		structure["cooldown"] = Catalog.TOWER_PERIOD
-		if float(target["hp"]) <= 0.0:
-			_bounty(target, int(structure["owner"]))
+		pending.append({"source":structure,"target":target,"amount":shot})
+		structure["cooldown"] = stats.period
 	for actor in actors:
 		if int(actor["burn"]) > 0 and float(actor["hp"]) > 0.0:
 			actor["hp"] = float(actor["hp"]) - 6.0
 			actor["burn"] = int(actor["burn"]) - 1
+
+func _combat(elapsed:float=1.0,whole_second:=true) -> void:
+	if whole_second and survival and wave>=Catalog.COMMAND_WAVE:
+		_allied_volleys()
+	var owns_index:=not combat_index_active
+	if owns_index: _index_combat_positions()
+	var pending:Array[Dictionary]=[]
+	if whole_second: _second_attacks(pending)
 	for actor in actors:
-		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0:
+		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0 or _is_worker(actor):
 			continue
 		var proto := str(actor["proto"])
-		if int(actor["cooldown"]) > 0:
-			actor["cooldown"] = int(actor["cooldown"]) - 1
-			if int(actor["cooldown"]) > 0:
-				continue
+		# Quantize to tenths instead of subtracting floats until they drift.
+		var left:=maxi(0,roundi((float(actor.cooldown)-elapsed)*Catalog.COMBAT_HZ))
+		actor.cooldown=left/float(Catalog.COMBAT_HZ)
+		if left>0 or int(actor.get("depart",0))>tick: continue
+		if survival and actor.owner>=0 and actor_sectors[1].is_empty(): continue
 		var target := _acquire(actor)
 		if target.is_empty():
 			continue
 		var amount := _damage(actor, target)
 		if amount <= 0.0:
 			continue
-		target["hp"] = float(target["hp"]) - amount
+		pending.append({"source":actor,"target":target,"amount":amount})
 		actor["last_attack"] = tick
-		combat_events.append({"from": int(actor["id"]), "to": int(target["id"]), "amount": amount})
-		actor["cooldown"] = int(Catalog.UNITS[proto]["period"])
+		actor["aim"] = Orders.center(target)
+		actor["strike_seq"]=int(actor.get("strike_seq",0))+1
+		if survival and proto=="hell-tidelord" and actor.hp<=Catalog.UNITS[proto].hp*.5 and not actor.get("enraged",false):
+			actor["enraged"]=true
+			say("The Tidelord is enraged. It now strikes every %.1f seconds!" % attack_interval(proto, int(actor.owner), true))
+		actor.cooldown=attack_interval(proto,actor.owner,actor.get("enraged",false))
 		if Catalog.has_tag(proto, "fireship") and str(target["kind"]) == "actor":
 			actor["hp"] = float(actor["hp"]) - 14.0
 			for other in actors:
@@ -941,18 +1512,32 @@ func _combat() -> void:
 					continue
 				if Vector2(float(other["x"]) - float(target["x"]), float(other["y"]) - float(target["y"])).length() <= 2.2:
 					other["hp"] = float(other["hp"]) - amount * 0.5
-		if Catalog.has_tag(proto, "burn") and str(target["kind"]) == "actor":
+		if (Catalog.has_tag(proto, "burn") or (survival and proto == "sig-byzantine-fire")) and str(target["kind"]) == "actor":
 			target["burn"] = maxi(int(target["burn"]), 3)
 		if Catalog.has_tag(proto, "raider"):
 			actor["dash"] = 2
-		if float(target["hp"]) <= 0.0:
-			target["hp"] = 0.0
-			if str(target["kind"]) == "actor":
-				_bounty(target, int(actor["owner"]))
-			else:
-				_structure_down(target)
+	# Count each launch, even a lethal volley. Bounties apply once per target.
+	var fallen_targets:={}
+	for strike in pending:
+		var source: Dictionary=strike.source
+		var victim: Dictionary=strike.target
+		var hit:={"from":source.id,"to":victim.id,"amount":strike.amount,
+			"impact":Orders.center(victim),"origin":Orders.center(source),
+			"weapon":source.proto,"owner":source.owner}
+		if victim.owner==0: hit["alarm"]=hit.impact
+		hit["hp_lost"]=minf(maxf(victim.hp,0),strike.amount)
+		hit["lethal"]=victim.hp<=strike.amount
+		hit["strike_seq"]=source.get("strike_seq",0)
+		hit["interval"]=source.cooldown
+		combat_events.append(hit)
+		victim.hurt_at=tick
+		victim.hp=maxf(0.0,victim.hp-strike.amount)
+		if victim.hp<=0 and not fallen_targets.has(victim.id):
+			fallen_targets[victim.id]=true
+			if victim.kind=="actor": _bounty(victim,int(source.owner))
+			else: _structure_down(victim)
 
-	_clear_combat_index()
+	if owns_index: _clear_combat_index()
 
 func _spawns() -> void:
 	if survival:
@@ -970,27 +1555,129 @@ func _spawns() -> void:
 	if (tick - Catalog.GRACE) > 0 and (tick - Catalog.GRACE) % Catalog.TIDE_EVERY == 0:
 		_tide()
 
+func trusts_dispatch() -> bool:
+	return dispatch_trust >= Catalog.TRUST_MIN
+
+func _settle_report() -> void:
+	# Settle once, at verification or at departure. Silence passes on the true count.
+	var forged := reported_size >= 0 and reported_size != int(wave_plans[wave]["size"])
+	var before := dispatch_trust
+	dispatch_trust = clampi(before + (-Catalog.TRUST_LOSS if forged else Catalog.TRUST_GAIN), 0, 100)
+	if before >= Catalog.TRUST_MIN and not trusts_dispatch():
+		say("Trust lost. Kingdoms ignore unverified estimates below %d." % Catalog.TRUST_MIN)
+	elif before < Catalog.TRUST_MIN and trusts_dispatch():
+		say("Military reports are trusted again.")
+
+func wave_report(viewer: int) -> Dictionary:
+	if not survival or wave >= Catalog.WAVE_COUNT:
+		return {}
+	var plan: Dictionary = wave_plans[wave]
+	var real := int(plan["size"])
+	var public_size := real if reported_size < 0 else reported_size
+	var informed := viewer == traitor or report_verified
+	return {
+		"bearing": (Army.bearing(seed_value,wave+1,viewer,viewer) if wave+1 < Catalog.COMMAND_WAVE else "Multiple") if informed else "",
+		"number": wave + 1, "theme": plan["theme"], "debut": plan["debut"], "tip": plan["tip"],
+		"public_size": public_size, "verified": report_verified,
+		"count": int(plan["total"]) if informed else -1,
+		"actual_size": real if informed else -1,
+	}
+
+func _scout(seat: int) -> String:
+	if not survival or seat == traitor or exiled[seat] or wave >= Catalog.WAVE_COUNT:
+		return "No report to investigate"
+	if report_verified:
+		return "The scouts already checked this report"
+	if gold[seat] < Catalog.SCOUT_GOLD:
+		return "Not enough gold to scout"
+	gold[seat] -= Catalog.SCOUT_GOLD
+	_settle_report()
+	report_verified = true
+	var report := wave_report(seat)
+	var verdict := "Confirmed" if report["public_size"] == report["actual_size"] else "False report"
+	say("%s! Scouts counted %d enemies for wave %d." % [verdict, report["count"], wave + 1])
+	return ""
+
+func can_command(seat: int) -> bool:
+	return survival and seat == traitor and not revealed and not exiled[seat] and not fallen[seat] \
+		and wave >= Catalog.COMMAND_WAVE and winner.is_empty()
+
+func _survival_pact(seat: int, payload: Dictionary) -> String:
+	match str(payload.get("action", "")):
+		"report":
+			if wave >= Catalog.WAVE_COUNT or report_verified or reported_size >= 0:
+				return "This dispatch is closed"
+			var size := int(payload.get("size", -1))
+			if size < 0 or size >= Catalog.REPORT_SIZES.size():
+				return "Choose a force size"
+			reported_size = size
+			return ""
+		"command":
+			if not can_command(seat):
+				return "Army command unlocks on wave %d" % Catalog.COMMAND_WAVE
+			var target := int(payload.get("lane", -1))
+			if target < 0 or target >= 4 or target == seat or fallen[target]:
+				return "Choose a standing rival keep"
+			if target != army_target:
+				_direct_army(target)
+			return ""
+	return "Unknown survival order"
+
+func _prepare_dispatch() -> void:
+	reported_size = -1
+	report_verified = false
+	if wave >= Catalog.WAVE_COUNT or human[traitor] or revealed or fallen[traitor] or exiled[traitor]:
+		return
+	# A mixture of true reports, bluffs and hidden attacks, stable across reloads.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 7919 + wave * 127
+	if trusts_dispatch() and rng.randf() < 0.4:
+		var real := int(wave_plans[wave]["size"])
+		_traitor(traitor, {"action": "report", "size": 2 if real == 0 else 0})
+
+func _defense_goal(seat: int) -> int:
+	if wave >= Catalog.WAVE_COUNT: return 10
+	var report := wave_report(seat)
+	if report["count"] < 0 and not trusts_dispatch(): return 6
+	var size := int(report["actual_size"] if report["count"] >= 0 else report["public_size"])
+	return [4, 6, 9][size]
+
+func _direct_army(target: int) -> void:
+	army_target = target
+	for actor in actors:
+		if int(actor["owner"]) >= 0 or float(actor["hp"]) <= 0.0 or int(actor["lane"]) == target:
+			continue
+		_redirect_invader(actor, target)
+	say("All Hell forces converge on %s!" % Catalog.SEAT_NAME[target])
+	update_fog()
+
+func _redirect_invader(actor: Dictionary, target: int) -> void:
+	Army.retarget(self,actor,target)
+
 func _spawn_survival_wave() -> void:
 	if wave >= Catalog.WAVE_COUNT or tick < next_wave_tick or fallen[0]:
 		return
+	var plan: Dictionary = wave_plans[wave]
+	if not report_verified: _settle_report()
 	wave += 1
+	Strategy.wave_start(self)
 	next_wave_tick = tick + Catalog.WAVE_INTERVAL
-	say("Wave %d of %d begins" % [wave, Catalog.WAVE_COUNT])
-	var foot := 1 + floori((wave - 1) / 5.0)
-	for lane in range(4):
-		if fallen[lane]:
-			continue
-		_spawn_hell("hell-ember", lane, foot)
-		if wave >= 6 and wave % 2 == 0:
-			_spawn_hell("hell-ram", lane, 1)
-		if wave >= 11 and wave % 2 == 1:
-			_spawn_hell("hell-bird", lane, 1)
-		if wave >= 16 and wave % 3 == 1:
-			_spawn_hell("hell-knight", lane, 1)
+	var correction := " · report was false" if reported_size >= 0 and reported_size != int(plan["size"]) else ""
+	say("Wave %d · %s · %d invaders%s" % [wave, plan["theme"], plan["total"], correction])
+	if wave == Catalog.COMMAND_WAVE and not human[traitor] and can_command(traitor):
+		_traitor(traitor, {"action": "command", "lane": 0})
+	for column in range(4):
+		var dest := army_target if army_target >= 0 else (0 if fallen[column] else column)
+		Army.deploy(self,dest,plan["groups"][column],column)
+	if army_target == 0:
+		say("Multiple enemy formations closing on your walls.")
+	elif army_target < 0:
+		say("%s approach · %d invaders" % [Army.bearing(seed_value,wave,0,0),plan.groups[0].size()])
+	if not str(plan["debut"]).is_empty():
+		say("New threat · %s. %s" % [Catalog.UNITS[plan["debut"]]["name"], plan["tip"]])
 	if wave == Catalog.WAVE_COUNT:
 		tidelord_spawned = true
-		_spawn_hell("hell-tidelord", 0, 1)
-		say("Last wave: the Tidelord marches on your keep.")
+	_prepare_dispatch()
 
 func remaining_invaders() -> int:
 	var count := 0
@@ -1112,12 +1799,15 @@ func _victory() -> void:
 		if fallen[0]:
 			winner = "hell"
 			win_reason = "Your keep has fallen"
+		elif traitor == 0 and fallen.count(true) >= 2:
+			winner = "traitor"
+			win_reason = "Two rival keeps have fallen and your keep still stands."
 		elif wave == Catalog.WAVE_COUNT and remaining_invaders() == 0:
 			winner = "defenders"
-			win_reason = "The keep held, and all 25 waves are cleared"
+			win_reason = "The defenders cleared all 25 waves before two rival keeps fell." if traitor == 0 else "The keep held, and all 25 waves are cleared"
 		elif tick >= Catalog.SURVIVAL_LIMIT:
 			winner = "hell"
-			win_reason = "The 20 minutes ran out before all 25 waves were cleared"
+			win_reason = "Time ran out before two rival keeps fell." if traitor == 0 else "The 20 minutes ran out before all 25 waves were cleared"
 		return
 	var down := 0
 	for flag in fallen:
@@ -1155,6 +1845,11 @@ func _cleanup() -> void:
 			continue
 		alive.append(actor)
 	actors = alive
+	if survival and wave == Catalog.WAVE_COUNT and not last_stand:
+		var left := remaining_invaders()
+		if left > 0 and left <= 5:
+			last_stand = true
+			say("Final pursuit! Press J to find the remaining invaders.")
 
 func _carriers() -> void:
 	var transports: Array = []
@@ -1224,7 +1919,18 @@ func _structure_down(structure: Dictionary) -> void:
 	if str(structure["proto"]) == "keep" and owner >= 0 and not fallen[owner]:
 		fallen[owner] = true
 		say("The %s keep has fallen" % Catalog.SEAT_NAME[owner])
+		if survival and owner == army_target and owner != 0 and fallen.count(true) < 2:
+			var next := -1
+			for lane in range(4):
+				if lane != traitor and not fallen[lane] and (next < 0 or float(_keep(lane)["hp"]) < float(_keep(next)["hp"])):
+					next = lane
+			if next >= 0: _direct_army(next)
+		elif survival and owner != 0 and army_target < 0:
+			say("Later waves from %s now march on your keep" % Catalog.SEAT_NAME[owner])
 		if owner == traitor:
+			if survival:
+				army_target = -1
+				reported_size = -1
 			_reveal("The traitor's keep has fallen, and the traitor is revealed")
 	if str(structure["proto"]) == "hell_gate":
 		say("The Hell gate facing %s is open" % Catalog.SEAT_NAME[int(structure["lane"])])
@@ -1236,6 +1942,7 @@ func _bounty(actor: Dictionary, killer: int) -> void:
 		return
 	var reward: Array = Catalog.HELL_BOUNTY.get(str(actor["proto"]), [0, 0])
 	gold[killer] += int(reward[0])
+	if survival and killer == 0 and campaign.ranks[0] >= 2 and Strategy.field(actor): gold[0] += 4
 	silver[killer] += int(reward[1])
 	if int(reward[1]) > 0:
 		say("%s destroys a %s and gains %d silver" % [Catalog.SEAT_NAME[killer], Catalog.UNITS[actor["proto"]]["name"], int(reward[1])])
@@ -1279,13 +1986,61 @@ func _damage(actor: Dictionary, target: Dictionary) -> float:
 		amount *= 2.0
 	if proto == "sig-ming-crossbow" and _clustered(target):
 		amount *= 1.25
-	if proto in ["sig-frank-knight", "sig-frank-rider"] and _on_road(actor):
+	if proto in ["sig-frank-knight", "sig-frank-rider"] and (_on_road(actor) or (survival and actor.get("sortie",false))):
 		amount *= 1.4
+	var owner := int(actor.get("owner", -1))
+	if owner >= 0 and "siege" not in actor_tags:
+		if "ranged" in actor_tags:
+			if _knows(owner, "fletching"):
+				amount += 1.0
+			if _knows(owner, "bodkin"):
+				amount += 1.0
+		elif "infantry" in actor_tags:
+			if _knows(owner, "forging"):
+				amount += 2.0
+			if _knows(owner, "iron_casting"):
+				amount += 2.0
+	if survival:
+		if owner == 0 and "navy" not in actor_tags:
+			if campaign.ranks[0] >= 1 and Strategy.field(actor): amount *= 1.25
+			if campaign.ranks[0] >= 6 and "elite" in tags: amount *= 1.6
+			if actor.get("veteran",false): amount *= 1.4
+		if owner >= 0 and kingdoms[owner] == "frank" and "cavalry" in actor_tags:
+			if Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[owner])+Vector2.ONE*.5) > 100: amount *= 1.2
+		if target.owner >= 0 and kingdoms[target.owner] == "persian" and "elite" in tags and "infantry" in tags and "ranged" not in tags: amount *= .8
+		if target.owner == 0:
+			if target.get("deployed",false): amount*=.75
+			if target.kind == "structure" and campaign.brace > 0 and tick <= campaign.brace: amount *= .5
+			if target.kind == "actor" and campaign.ranks[0] >= 5 and "worker" not in tags and "navy" not in tags and Strategy.field(target): amount *= .75
 	return amount
 
-func _acquire(actor: Dictionary) -> Dictionary:
+func _by_wall(actor: Dictionary) -> bool:
+	var origin := Vector2i(floori(actor.x),floori(actor.y))
+	for y in range(origin.y-1,origin.y+2):
+		for x in range(origin.x-1,origin.x+2):
+			var site: Dictionary = blocked_cells.get(Vector2i(x,y),{}) if combat_index_active else _structure_at(x,y)
+			if not site.is_empty() and site.owner == actor.owner and site.built and site.hp > 0 and site.proto in Strategy.PARAPETS: return true
+	return false
+
+func attack_range(actor: Dictionary) -> float:
 	var proto := str(actor["proto"])
 	var reach := float(Catalog.UNITS[proto]["reach"])
+	var owner := int(actor.get("owner", -1))
+	if actor.get("deployed",false) and Catalog.has_tag(proto,"ranged"): reach+=1.0
+	if owner >= 0 and Catalog.has_tag(proto, "ranged") and not Catalog.has_tag(proto, "siege"):
+		if survival and not Catalog.has_tag(proto,"navy"):
+			if height_at(floori(actor.x),floori(actor.y)) >= 2: reach += .5
+			if _by_wall(actor): reach += 2.0 if owner == 0 and campaign.ranks[1] >= 3 else 1.0
+		if _knows(owner, "fletching"):
+			reach += 0.5
+		if _knows(owner, "bodkin"):
+			reach += 0.5
+	return reach
+
+func _acquire(actor: Dictionary) -> Dictionary:
+	if actor.get("forced_move",false): return {}
+	var reach := attack_range(actor)
+	var proto: String = actor.proto
 	var focus := int(actor.get("tactical_target", -1))
 	if focus >= 0:
 		for enemy in actors:
@@ -1293,6 +2048,18 @@ func _acquire(actor: Dictionary) -> Dictionary:
 				if Vector2(float(actor["x"]), float(actor["y"])).distance_to(Vector2(float(enemy["x"]), float(enemy["y"]))) <= reach:
 					return enemy
 				break
+	if actor.get("priority",false):
+		var enemy:=Orders.find(self,focus)
+		if enemy.get("kind")=="structure" and enemy.owner<0:
+			var p:=Vector2(actor.x,actor.y)
+			var area:Rect2i=enemy.footprint
+			if p.distance_to(p.clamp(Vector2(area.position),Vector2(area.end)))<=reach: return enemy
+		return {}
+	if actor.has("ground_focus"):
+		var spot:=Vector2(actor.ground_focus)+Vector2.ONE*.5
+		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner)
+		if not victim.is_empty() and Vector2(actor.x,actor.y).distance_to(Vector2(victim.x,victim.y))<=reach: return victim
+		return {}
 	var unit_target := _nearest_actor(float(actor["x"]), float(actor["y"]), reach, int(actor["owner"]))
 	if not unit_target.is_empty():
 		return unit_target
@@ -1301,7 +2068,8 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	var best_order := -1
 	var x := float(actor["x"])
 	var y := float(actor["y"])
-	for structure in _nearby(x, y, reach, structure_sectors[int(int(actor["owner"]) >= 0)], structures):
+	# A unit can strike any occupied tile, including the far edge of a 4x4 keep.
+	for structure in _nearby(x, y, reach + 3.5, structure_sectors[int(int(actor["owner"]) >= 0)], structures):
 		if float(structure["hp"]) <= 0.0:
 			continue
 		if int(structure["owner"]) == int(actor["owner"]):
@@ -1315,8 +2083,13 @@ func _acquire(actor: Dictionary) -> Dictionary:
 			continue
 		if str(structure["proto"]) == "hell_keep" and not shield_down:
 			continue
-		var dx := float(structure["x"]) + 0.5 - x
-		var dy := float(structure["y"]) + 0.5 - y
+		var plot := occupied_area(structure)
+		# A redirected formation only engages another kingdom's defenses
+		# if a structure physically blocks its next step.
+		if survival and actor.owner<0 and actor.has("return_path") and structure.owner!=actor.lane:
+			if actor.waypoint>=actor.return_path.size() or not plot.has_point(actor.return_path[actor.waypoint]): continue
+		var dx := clampf(x, plot.position.x, plot.end.x) - x
+		var dy := clampf(y, plot.position.y, plot.end.y) - y
 		var dist := dx * dx + dy * dy
 		if dist > best_d: continue
 		var order := int(structure_search_order.get(int(structure["id"]), -1))
@@ -1347,8 +2120,26 @@ func _index_combat_positions() -> void:
 		if not sectors.has(sector): sectors[sector] = {}
 		sectors[sector][id] = actor
 		actor_search_order[id] = index
+	if indexed_count == structures.size(): return
+	_reindex_buildings()
+
+var indexed_count := -1
+var reserved_ground := {}
+
+func _reserve_district(site: Dictionary) -> void:
+	var area := Town.grounds(Vector2i(site.x,site.y))
+	for y in range(area.position.y,area.end.y):
+		for x in range(area.position.x,area.end.x): reserved_ground[Vector2i(x,y)]=site
+
+func _reindex_buildings() -> void:
+	for sectors in structure_sectors: sectors.clear()
+	structure_search_order.clear()
+	blocked_cells.clear()
+	reserved_ground.clear()
+	indexed_count = structures.size()
 	for index in range(structures.size()):
 		var structure: Dictionary = structures[index]
+		if structure.proto=="district" and not structure.built and structure.hp>0: _reserve_district(structure)
 		if float(structure["hp"]) <= 0.0: continue
 		var id := int(structure["id"])
 		var sector := _actor_sector(structure)
@@ -1360,15 +2151,12 @@ func _index_combat_positions() -> void:
 		for y in range(plot.position.y, plot.end.y):
 			for x in range(plot.position.x, plot.end.x):
 				var cell := Vector2i(x, y)
-				if not blocked_cells.has(cell): blocked_cells[cell] = structure
+				blocked_cells[cell] = structure
 
 func _clear_combat_index() -> void:
 	combat_index_active = false
 	for sectors in actor_sectors: sectors.clear()
 	actor_search_order.clear()
-	for sectors in structure_sectors: sectors.clear()
-	structure_search_order.clear()
-	blocked_cells.clear()
 
 func _nearby(x: float, y: float, reach: float, sectors: Dictionary, fallback: Array) -> Array:
 	if not combat_index_active: return fallback
@@ -1420,7 +2208,7 @@ func _on_road(actor: Dictionary) -> bool:
 	var lane := int(actor["lane"]) if int(actor["lane"]) >= 0 else int(actor["owner"])
 	if lane < 0:
 		return false
-	return road_sets[lane].has(Vector2i(int(round(float(actor["x"]))), int(round(float(actor["y"])))))
+	return road_sets[lane].has(Vector2i(floori(actor.x), floori(actor.y)))
 
 func _path_for(actor: Dictionary) -> Array:
 	var lane := int(actor["lane"]) if int(actor["lane"]) >= 0 else maxi(int(actor["owner"]), 0)
@@ -1431,11 +2219,11 @@ func _path_for(actor: Dictionary) -> Array:
 func _ground_block(actor: Dictionary, x: int, y: int) -> bool:
 	if Catalog.has_tag(str(actor["proto"]), "air"):
 		return false
-	var blocker: Dictionary = _structure_at(x, y) if blocked_cells.is_empty() else blocked_cells.get(Vector2i(x, y), {})
+	var blocker: Dictionary = _structure_at(x,y)
 	if blocker.is_empty() or float(blocker["hp"]) <= 0.0:
 		return false
 	if int(blocker["owner"]) == int(actor["owner"]):
-		return false
+		return survival and actor.owner>=0 and (blocker.proto in ["wall","corner","tower"] or (blocker.proto=="gate" and not blocker.built))
 	var proto := str(blocker["proto"])
 	if proto not in Catalog.BLOCKS and proto not in ["hell_gate", "hell_keep", "farm", "gold", "silver"]:
 		return false
@@ -1503,7 +2291,17 @@ func _nearest_water(origin: Vector2i) -> Vector2i:
 					best = Vector2i(x, y)
 	return best
 
-func _spawn_point(seat: int, proto: String) -> Vector2:
+func producer(seat:int,proto:String)->Dictionary:
+	var kind:=training_site(proto)
+	if proto=="archer" and _has_building(seat,"range",true): kind="range"
+	var chosen:Dictionary={}
+	for b in structures:
+		if b.owner==seat and b.proto==kind and b.built and b.hp>0:
+			if b.has("rally_point"): return b
+			if chosen.is_empty(): chosen=b
+	return chosen
+
+func _spawn_point(seat: int, proto: String, clear_exit: bool = false) -> Vector2:
 	if Catalog.has_tag(proto, "navy"):
 		for structure in structures:
 			if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != "dock":
@@ -1518,32 +2316,150 @@ func _spawn_point(seat: int, proto: String) -> Vector2:
 	var keep := _keep(seat)
 	if keep.is_empty() or float(keep["hp"]) <= 0.0:
 		return Vector2.ZERO
-	var origin := Vector2(float(keep["x"]) + 0.5, float(keep["y"]) + 0.5)
-	var direction := (Vector2(Catalog.CENTER, Catalog.CENTER) - origin).normalized()
-	var lateral := Vector2(-direction.y, direction.x)
-	var slot := float((actors.size() % 5) - 2) * 0.24
-	if Catalog.has_tag(proto, "worker"):
-		return origin - direction * 1.15 + lateral * slot
-	return origin + direction * 1.25 + lateral * slot
+	var origin:=producer(seat,proto)
+	if not origin.is_empty() and origin.proto!="keep":
+		var busy_tiles:={}
+		for a in actors:
+			if a.hp>0 and a.aboard==0: busy_tiles[Vector2i(a.x,a.y)]=true
+		var edge:Rect2i=origin.footprint
+		var grid:AStarGrid2D=tactical_grids[_tactical_profile(proto)]
+		var home:=Vector2i(keep.x,keep.y)
+		var forward_to:Vector2i=(Vector2i.ONE*Catalog.CENTER-home).sign()
+		var aim:Vector2i=origin.get("rally_point",home+forward_to*3)
+		if clear_exit: _update_tactical_obstacles()
+		if grid.is_point_solid(aim):
+			for a in actors:
+				if a.owner==seat and a.hp>0 and not _is_worker(a) and not grid.is_point_solid(Vector2i(a.x,a.y)):
+					aim=Vector2i(a.x,a.y)
+					break
+		for y in range(edge.end.y,edge.position.y-2,-1):
+			for x in range(edge.end.x,edge.position.x-2,-1):
+				var p:=Vector2i(x,y)
+				if edge.has_point(p) or busy_tiles.has(p) or not _peasant_walkable(x,y):continue
+				if Catalog.move_factor(_terrain_at(x,y),proto)<=0:continue
+				if clear_exit and grid.get_id_path(p,aim).is_empty():continue
+				return Vector2(p)+Vector2.ONE*.5
+	var center := Vector2i(keep.x, keep.y)
+	var forward := (Vector2i.ONE * Catalog.CENTER - center).sign()
+	if Catalog.has_tag(proto, "worker"): forward = -forward
+	var side := Vector2i(-forward.y, forward.x)
+	var busy := {}
+	if clear_exit:
+		for actor in actors:
+			if actor.hp <= 0 or actor.aboard != 0: continue
+			busy[Vector2i(actor.x, actor.y)] = true
+	var fallback := Vector2.ZERO
+	for depth in range(2, 6):
+		for offset: int in [1, -1, 2, -2, 0]:
+			var cell := center + forward * depth + side * offset
+			if not Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(cell): continue
+			if _structure_at(cell.x, cell.y).is_empty() and Catalog.move_factor(_terrain_at(cell.x, cell.y), proto) > 0:
+				var exit := Vector2(cell) + Vector2.ONE * 0.5
+				if fallback == Vector2.ZERO: fallback = exit
+				if not busy.has(cell): return exit
+	return fallback
 
-func _spawn_hell(proto: String, lane: int, count: int) -> void:
+func _clear_formation_site(area: Rect2i) -> void:
+	for actor in actors:
+		if actor.hp <= 0 or actor.aboard != 0 or not actor.has("muster") or actor.stance != "defend": continue
+		var obstructed := area.has_point(actor.muster)
+		if not obstructed and actor.has("tactical_path"):
+			for i in range(actor.tactical_index, actor.tactical_path.size()):
+				if area.has_point(actor.tactical_path[i]):
+					obstructed = true
+					break
+		if obstructed and not _form_rank(actor):
+			actor.erase("muster")
+			actor.erase("tactical_path")
+			actor.post = Vector2(actor.x, actor.y)
+
+# Reserve the destination on recruitment, even when several orders arrive while paused.
+func _form_rank(recruit: Dictionary) -> bool:
+	_update_tactical_obstacles()
+	var grid: AStarGrid2D = tactical_grids[_tactical_profile(recruit.proto)]
+	var keep := _keep(recruit.owner)
+	var center := Vector2i(keep.x, keep.y)
+	var forward := (Vector2i.ONE * Catalog.CENTER - center).sign()
+	var side := Vector2i(-forward.y, forward.x)
+	var start := Vector2i(recruit.x, recruit.y)
+	if not grid.is_in_boundsv(start): return false
+	var opened := _open_exit(grid, start)
+	var reserved := {}
+	for soldier in actors:
+		if soldier.id == recruit.id or soldier.hp <= 0 or soldier.aboard != 0: continue
+		if soldier.has("muster"):
+			reserved[soldier.muster] = true
+		elif soldier.has("tactical_path") and not soldier.tactical_path.is_empty():
+			reserved[soldier.tactical_path.back()] = true
+		else:
+			reserved[Vector2i(soldier.get("post", Vector2(soldier.x, soldier.y)))] = true
+	var facility:=producer(recruit.owner,recruit.proto)
+	if facility.has("rally_point"):
+		var rally:Vector2i=facility.rally_point
+		for radius in range(6):
+			for y in range(-radius,radius+1):
+				for x in range(-radius,radius+1):
+					if maxi(absi(x),absi(y))!=radius: continue
+					var cell:=rally+Vector2i(x,y)
+					if reserved.has(cell) or not grid.is_in_boundsv(cell) or grid.is_point_solid(cell):continue
+					var route:=grid.get_id_path(start,cell)
+					if route.is_empty():continue
+					route.pop_front()
+					recruit.muster=cell
+					recruit.post=Vector2(cell)+Vector2.ONE*.5
+					recruit.tactical_path=route
+					recruit.tactical_index=0
+					recruit.forced_move=true
+					recruit.posted=true
+					for tile in opened:grid.set_point_solid(tile)
+					return true
+	# Fill the parade ground and inner flanks before sending anyone past the wall.
+	var posts:Array[Vector2i]=[]
+	if survival:
+		for depth in [4,5,6,3,2,1,0,-1,-2,-3,-4,-5]:
+			for offset in [0,-1,1,-2,2,-3,3,-4,4,-5,5]:
+				if depth+absi(offset)>6 or depth-absi(offset)<-5: continue
+				posts.append(center+forward*int(depth)+side*int(offset))
+	for depth in range(4,25):
+		for offset: int in [0,-1,1,-2,2]:
+			if not survival or depth+absi(offset)>6:
+				posts.append(center+forward*depth+side*offset)
+	for goal in posts:
+		if reserved.has(goal) or tactical_obstacles.has(goal) or not grid.is_in_boundsv(goal) or grid.is_point_solid(goal): continue
+		var path := grid.get_id_path(start, goal)
+		if path.is_empty(): continue
+		path.pop_front()
+		recruit["muster"] = goal
+		recruit["post"] = Vector2(goal) + Vector2.ONE * 0.5
+		recruit["tactical_path"] = path
+		recruit["tactical_index"] = 0
+		for cell in opened: grid.set_point_solid(cell)
+		return true
+	for cell in opened: grid.set_point_solid(cell)
+	return false
+
+func _spawn_hell(proto: String, lane: int, count: int, start: int = 0) -> void:
 	var gate: Dictionary = gates[lane]
 	for index in range(count):
-		_spawn_actor(-1, proto, float(gate["x"]) + 0.5, float(gate["y"]) + 0.5 + float(index) * 0.15, lane)
+		_spawn_actor(-1, proto, float(gate["x"]) + 0.5, float(gate["y"]) + 0.5 + float(start + index) * 0.15, lane)
 
 func _spawn_actor(owner: int, proto: String, x: float, y: float, lane: int) -> void:
 	actors.append({
 		"kind": "actor", "id": _fresh_id(), "owner": owner, "proto": proto,
-		"hp": float(Catalog.UNITS[proto]["hp"]), "x": x, "y": y,
+		"hp": float(Catalog.UNITS[proto]["hp"]), "x": x, "y": y, "farming": false, "work_proto": "",
 		"stance": "defend" if owner >= 0 and Catalog.has_tag(proto, "worker") else (default_stance[owner] if owner >= 0 else "siege"), "cooldown": 0, "waypoint": 0, "lane": lane,
 		"aboard": 0, "burn": 0, "dash": 0,
 	})
 
 func _add_structure(owner: int, proto: String, x: int, y: int, hp: float, style: String, lane: int) -> Dictionary:
+	if survival and owner == 0 and campaign.ranks[1] >= 2 and proto in Strategy.PARAPETS: hp *= 1.4
 	var structure := {
 		"kind": "structure", "id": _fresh_id(), "owner": owner, "proto": proto,
-		"x": x, "y": y, "footprint": footprint(proto, Vector2i(x,y)), "hp": hp, "max_hp": hp, "style": style, "lane": lane, "cooldown": 0,
+		"x": x, "y": y, "footprint": footprint(proto, Vector2i(x,y)), "hp": hp, "max_hp": hp, "style": style, "lane": lane, "cooldown": 0, "built": true,
 	}
+	if owner >= 0 and _knows(owner, "masonry"):
+		structure["max_hp"] = hp * 1.2
+		structure["hp"] = hp * 1.2
 	structures.append(structure)
 	return structure
 
@@ -1553,10 +2469,9 @@ func _fresh_id() -> int:
 	return value
 
 func _structure_at(x: int, y: int) -> Dictionary:
-	for structure in structures:
-		if float(structure["hp"]) > 0.0 and occupied_area(structure).has_point(Vector2i(x, y)):
-			return structure
-	return {}
+	if indexed_count != structures.size(): _reindex_buildings()
+	var site: Dictionary = blocked_cells.get(Vector2i(x,y),{})
+	return site if not site.is_empty() and site.hp>0 else {}
 
 func _keep(seat: int) -> Dictionary:
 	for structure in structures:
@@ -1564,10 +2479,13 @@ func _keep(seat: int) -> Dictionary:
 			return structure
 	return {}
 
-func _has_building(seat: int, proto: String) -> bool:
+func _has_building(seat: int, proto: String, finished: bool = false) -> bool:
 	for structure in structures:
-		if int(structure["owner"]) == seat and float(structure["hp"]) > 0.0 and str(structure["proto"]) == proto:
-			return true
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0 or str(structure["proto"]) != proto:
+			continue
+		if finished and not bool(structure.get("built", true)):
+			continue
+		return true
 	return false
 
 func _network(seat: int) -> Dictionary:
@@ -1581,6 +2499,7 @@ func _network(seat: int) -> Dictionary:
 			for y in range(area.position.y, area.end.y):
 				for x in range(area.position.x, area.end.x):
 					cells[Vector2i(x,y)] = true
+	if survival: return cells
 	var seen := {}
 	var stack: Array[Vector2i] = [Vector2i(int(keep["x"]), int(keep["y"]))]
 	while not stack.is_empty():
@@ -1591,6 +2510,133 @@ func _network(seat: int) -> Dictionary:
 		for next in _orthogonal(cell.x, cell.y):
 			stack.append(next)
 	return seen
+
+func _peasant_walkable(x: int, y: int) -> bool:
+	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE:
+		return false
+	if Catalog.move_factor(_terrain_at(x, y), "peasant") <= 0.0:
+		return false
+	var site := _structure_at(x,y)
+	return site.is_empty() or (survival and site.proto=="gate" and site.built)
+
+func _distances_from(starts: Array[Vector2i], limit: int) -> Dictionary:
+	var dist := {}
+	var queue: Array[Vector2i] = []
+	for start in starts:
+		if start.x < 0 or start.y < 0 or start.x >= Catalog.SIZE or start.y >= Catalog.SIZE:
+			continue
+		if dist.has(start):
+			continue
+		dist[start] = 0
+		queue.append(start)
+	var index := 0
+	while index < queue.size():
+		var cell: Vector2i = queue[index]
+		index += 1
+		var so_far: int = dist[cell]
+		if so_far >= limit:
+			continue
+		for nxt in _orthogonal(cell.x, cell.y):
+			if dist.has(nxt) or not _peasant_walkable(nxt.x, nxt.y):
+				continue
+			dist[nxt] = so_far + 1
+			queue.append(nxt)
+	return dist
+
+func _city_starts(seat: int) -> Array[Vector2i]:
+	var starts: Array[Vector2i] = []
+	for cell: Vector2i in _network(seat):
+		starts.append(cell)
+	if seat >= 0 and seat < road_sets.size():
+		for cell: Vector2i in road_sets[seat]:
+			starts.append(cell)
+	return starts
+
+func _distances_from_city(seat: int, limit: int) -> Dictionary:
+	return _distances_from(_city_starts(seat), limit)
+
+func _peasant_starts(seat: int) -> Array[Vector2i]:
+	var starts: Array[Vector2i] = []
+	for actor in actors:
+		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or str(actor["proto"]) != "peasant":
+			continue
+		starts.append(Vector2i(int(floor(float(actor["x"]))), int(floor(float(actor["y"])))))
+	return starts
+
+var _walk_tick := -2
+var _walk_seat := -2
+var _walk_dist: Dictionary = {}
+
+func _peasant_reach_map(seat: int) -> Dictionary:
+	if _walk_tick == tick and _walk_seat == seat:
+		return _walk_dist
+	_walk_tick = tick
+	_walk_seat = seat
+	_walk_dist = _distances_from(_peasant_starts(seat), 34 if survival else Catalog.SIZE * 2)
+	return _walk_dist
+
+func _peasants_can_reach(seat: int, area: Rect2i) -> bool:
+	var reached := _peasant_reach_map(seat)
+	for row in range(area.position.y, area.end.y):
+		for column in range(area.position.x, area.end.x):
+			if reached.has(Vector2i(column, row)):
+				return true
+			for adjacent in _orthogonal(column, row):
+				if reached.has(adjacent):
+					return true
+	if survival and not reached.is_empty():
+		# Never limit a distant outpost to the cached local flood fill.
+		_update_tactical_obstacles()
+		for origin in _peasant_starts(seat):
+			if not _job_route({"x":origin.x,"y":origin.y},{"footprint":area,"x":area.position.x,"y":area.position.y},{}).is_empty():
+				return true
+	return false
+
+func _pave_link(seat: int, area: Rect2i) -> Array[Vector2i]:
+	var dist := _distances_from_city(seat, ROAD_LINK)
+	var goal := Vector2i(-1, -1)
+	var best := ROAD_LINK + 1
+	for row in range(area.position.y - 1, area.end.y + 1):
+		for column in range(area.position.x - 1, area.end.x + 1):
+			var cell := Vector2i(column, row)
+			if area.has_point(cell) or not dist.has(cell):
+				continue
+			var steps: int = dist[cell]
+			if steps < best:
+				best = steps
+				goal = cell
+	if goal.x < 0 or best == 0:
+		return []
+	var paved: Array[Vector2i] = []
+	var guard := 0
+	var walk := goal
+	while guard < ROAD_LINK + 2:
+		guard += 1
+		var ground := _terrain_at(walk.x, walk.y)
+		if not _structure_at(walk.x, walk.y).is_empty():
+			var next_blocked := _road_parent(dist, walk)
+			if next_blocked == walk:
+				break
+			walk = next_blocked
+			continue
+		if ground == "grass" or ground == "pass":
+			terrain[walk.y][walk.x] = "road"
+			road_sets[seat][walk] = true
+			paved.append(walk)
+		var next := _road_parent(dist, walk)
+		if next == walk:
+			break
+		walk = next
+	return paved
+
+func _road_parent(dist: Dictionary, cell: Vector2i) -> Vector2i:
+	var so_far: int = dist[cell]
+	if so_far <= 0:
+		return cell
+	for nxt in _orthogonal(cell.x, cell.y):
+		if dist.has(nxt) and int(dist[nxt]) == so_far - 1:
+			return nxt
+	return cell
 
 func _touches_network(seat: int, x: int, y: int) -> bool:
 	var network := _network(seat)
@@ -1614,6 +2660,14 @@ func _kinship(seat: int) -> bool:
 		if other != seat and not fallen[other] and Catalog.MAJOR[kingdoms[other]] == major:
 			return true
 	return false
+
+func height_at(x: int, y: int) -> int:
+	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE or y >= heights.size():
+		return 0
+	var row: Array = heights[y]
+	if x >= row.size():
+		return 0
+	return int(row[x])
 
 func _terrain_at(x: int, y: int) -> String:
 	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE:
@@ -1669,97 +2723,58 @@ func _line(x0: int, y0: int, x1: int, y1: int) -> Array[Vector2i]:
 	return cells
 
 func _generate(seed: int) -> Array:
-	var height: Array = []
-	var wet: Array = []
+	# Height is the relief of the whole map. 0 is a valley, 2 is a walkable hill,
+	# 3 and 4 are cliffed ridges. Water is dug in afterwards, anywhere on the map.
+	var field: Array = []
 	var grid: Array = []
 	for y in range(Catalog.SIZE):
-		var hrow: Array = []
-		var wrow: Array = []
+		var frow: Array = []
 		var grow: Array = []
 		for x in range(Catalog.SIZE):
-			hrow.append(_noise(x, y, seed))
-			wrow.append(_noise(x, y, seed + 97))
+			frow.append(_relief(x, y, seed))
 			grow.append("grass")
-		height.append(hrow)
-		wet.append(wrow)
+		field.append(frow)
 		grid.append(grow)
+	var smooth: Array = []
+	for y in range(Catalog.SIZE):
+		var srow: Array = []
+		for x in range(Catalog.SIZE):
+			var acc := 0.0
+			var n := 0
+			for dy in range(-2, 3):
+				for dx in range(-2, 3):
+					var sx := clampi(x + dx, 0, Catalog.SIZE - 1)
+					var sy := clampi(y + dy, 0, Catalog.SIZE - 1)
+					acc += float(field[sy][sx])
+					n += 1
+			srow.append(acc / float(n))
+		smooth.append(srow)
+	heights = []
+	for y in range(Catalog.SIZE):
+		var hrow: Array = []
+		for x in range(Catalog.SIZE):
+			var sample := float(smooth[y][x])
+			var level := 0
+			if sample >= 0.78:
+				level = 4
+			elif sample >= 0.66:
+				level = 3
+			elif sample >= 0.48:
+				level = 2
+			elif sample >= 0.30:
+				level = 1
+			hrow.append(level)
+		heights.append(hrow)
+	_carve_water(grid, seed)
 	for y in range(Catalog.SIZE):
 		for x in range(Catalog.SIZE):
-			if Catalog.in_hell(x, y) or _near_corner(x, y, 7):
+			if str(grid[y][x]) != "grass":
 				continue
-			var edge := mini(mini(x, y), mini(Catalog.SIZE - 1 - x, Catalog.SIZE - 1 - y))
-			if edge <= 2 and float(height[y][x]) < 0.68:
-				grid[y][x] = "sea"
-			elif float(height[y][x]) > 0.74:
+			if int(heights[y][x]) >= 3:
 				grid[y][x] = "mountain"
-			elif float(height[y][x]) < 0.34 and float(wet[y][x]) > 0.52:
-				grid[y][x] = "lake"
-	var seen: Array = []
-	for y in range(Catalog.SIZE):
-		var row: Array = []
-		row.resize(Catalog.SIZE)
-		row.fill(false)
-		seen.append(row)
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			if str(grid[y][x]) != "lake" or bool(seen[y][x]):
-				continue
-			var stack: Array[Vector2i] = [Vector2i(x, y)]
-			var blob: Array[Vector2i] = []
-			var touches_edge := false
-			seen[y][x] = true
-			while not stack.is_empty():
-				var cell: Vector2i = stack.pop_back()
-				blob.append(cell)
-				if mini(mini(cell.x, cell.y), mini(Catalog.SIZE - 1 - cell.x, Catalog.SIZE - 1 - cell.y)) == 0:
-					touches_edge = true
-				for nxt in _orthogonal(cell.x, cell.y):
-					if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
-						continue
-					if bool(seen[nxt.y][nxt.x]) or str(grid[nxt.y][nxt.x]) != "lake":
-						continue
-					seen[nxt.y][nxt.x] = true
-					stack.append(nxt)
-			var kind := "lake"
-			if blob.size() < 4:
-				kind = "grass"
-			elif touches_edge or blob.size() > 28:
-				kind = "sea"
-			for cell in blob:
-				grid[cell.y][cell.x] = kind
-	var sources: Array = []
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			if str(grid[y][x]) == "mountain":
-				sources.append([float(height[y][x]), x, y])
-	sources.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
-	var picked: Array[Vector2i] = []
-	for item in sources:
-		var sx := int(item[1])
-		var sy := int(item[2])
-		var far := true
-		for point in picked:
-			if absi(sx - point.x) + absi(sy - point.y) <= 8:
-				far = false
-				break
-		if far:
-			picked.append(Vector2i(sx, sy))
-		if picked.size() == 4:
-			break
-	for source in picked:
-		var x := source.x
-		var y := source.y
-		for _step in range(70):
-			if str(grid[y][x]) in ["sea", "lake"] or Catalog.in_hell(x, y) or _near_corner(x, y, 2):
-				break
-			if str(grid[y][x]) != "mountain":
-				grid[y][x] = "river"
-			var nxt := _lowest_neighbor(height, x, y)
-			if nxt.x < 0:
-				break
-			x = nxt.x
-			y = nxt.y
+	_carve_creeks(grid, seed)
 	for corner in Catalog.CORNERS:
+		if survival: break
 		for cell in _line(corner.x, corner.y, Catalog.CENTER, Catalog.CENTER):
 			if Catalog.in_hell(cell.x, cell.y) or _near_corner(cell.x, cell.y, 2):
 				continue
@@ -1774,30 +2789,35 @@ func _generate(seed: int) -> Array:
 		for x in range(Catalog.SIZE):
 			if Catalog.in_hell(x, y):
 				grid[y][x] = "hell"
-			elif _near_corner(x, y, 2):
+			elif _near_corner(x, y, 17 if survival else 5) and str(grid[y][x]) not in ["road", "bridge", "pass"]:
 				grid[y][x] = "grass"
+				heights[y][x] = 1
+	for y in range(Catalog.SIZE):
+		for x in range(Catalog.SIZE):
+			var ground := str(grid[y][x])
+			if ground in ["sea", "lake", "river"]:
+				heights[y][x] = 0
+			elif ground == "bridge":
+				heights[y][x] = 0
+			elif ground == "pass":
+				heights[y][x] = 1
+			elif ground == "hell":
+				heights[y][x] = 1
+			elif ground == "road":
+				heights[y][x] = mini(int(heights[y][x]), 2)
+			if ground in ["grass", "road"] and _near_corner(x, y, 5):
+				heights[y][x] = 1
 	return grid
 
-func _near_corner(x: int, y: int, radius: int) -> bool:
-	for corner in Catalog.CORNERS:
-		if maxi(absi(x - corner.x), absi(y - corner.y)) <= radius:
-			return true
-	return false
+func _relief(x: int, y: int, seed: int) -> float:
+	var broad := _noise_at(x, y, seed, 0.045)
+	var ridge := _noise_at(x, y, seed + 11, 0.09)
+	var grain := _noise_at(x, y, seed + 29, 0.18)
+	return broad * 0.62 + ridge * 0.28 + grain * 0.10
 
-func _lowest_neighbor(height: Array, x: int, y: int) -> Vector2i:
-	var best := Vector2i(-1, -1)
-	var best_h := float(height[y][x])
-	for nxt in _orthogonal(x, y):
-		if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
-			continue
-		if float(height[nxt.y][nxt.x]) < best_h:
-			best_h = float(height[nxt.y][nxt.x])
-			best = nxt
-	return best
-
-func _noise(x: int, y: int, seed: int) -> float:
-	var fx := float(x) * 0.16
-	var fy := float(y) * 0.16
+func _noise_at(x: int, y: int, seed: int, freq: float) -> float:
+	var fx := float(x) * freq
+	var fy := float(y) * freq
 	var x0 := int(floor(fx))
 	var y0 := int(floor(fy))
 	var tx := fx - float(x0)
@@ -1810,11 +2830,618 @@ func _noise(x: int, y: int, seed: int) -> float:
 	var v11 := _hash(x0 + 1, y0 + 1, seed)
 	return lerpf(lerpf(v00, v10, sx), lerpf(v01, v11, sx), sy)
 
+func _carve_water(grid: Array, seed: int) -> void:
+	# Six basins spread across the map. Each one stays inside its own radius,
+	# so the water cannot collapse into a single coast.
+	var span := Catalog.SIZE
+	var anchors: Array[Vector2i] = [
+		Vector2i(int(span * 0.20), int(span * 0.18)),
+		Vector2i(int(span * 0.50), int(span * 0.14)),
+		Vector2i(int(span * 0.80), int(span * 0.20)),
+		Vector2i(int(span * 0.16), int(span * 0.50)),
+		Vector2i(int(span * 0.84), int(span * 0.50)),
+		Vector2i(int(span * 0.20), int(span * 0.80)),
+		Vector2i(int(span * 0.50), int(span * 0.86)),
+		Vector2i(int(span * 0.80), int(span * 0.78)),
+	]
+	var total := Catalog.SIZE * Catalog.SIZE
+	var sea_cap := int(float(total) * 0.45)
+	var sea_count := 0
+	for index in range(anchors.size()):
+		var jitter_x := int(_hash(index, 3, seed) * 13.0) - 6
+		var jitter_y := int(_hash(index, 8, seed) * 13.0) - 6
+		var origin := anchors[index] + Vector2i(jitter_x, jitter_y)
+		origin.x = clampi(origin.x, 6, Catalog.SIZE - 7)
+		origin.y = clampi(origin.y, 6, Catalog.SIZE - 7)
+		var sea := index % 2 == 0
+		var radius := int(round((11 if sea else 6) * float(Catalog.SIZE) / 97.0))
+		var kind := "sea" if sea else "lake"
+		var painted := _grow_basin(grid, origin, radius, kind, seed + 40 + index, sea_cap - sea_count if sea else 99999)
+		if sea:
+			sea_count += painted
+	_trim_clustered_water(grid, sea_cap)
+
+func _grow_basin(grid: Array, origin: Vector2i, radius: int, kind: String, noise_seed: int, room: int) -> int:
+	var painted := 0
+	var seen := {origin: true}
+	var stack: Array[Vector2i] = [origin]
+	var limit := radius * radius
+	while not stack.is_empty() and painted < room:
+		var cell: Vector2i = stack.pop_back()
+		var dx := cell.x - origin.x
+		var dy := cell.y - origin.y
+		if dx * dx + dy * dy > limit:
+			continue
+		if _open_for_water(cell.x, cell.y) and str(grid[cell.y][cell.x]) == "grass":
+			var edge := float(dx * dx + dy * dy) / float(limit)
+			if cell == origin or _noise_at(cell.x, cell.y, noise_seed, 0.17) > 0.22 + edge * 0.35:
+				grid[cell.y][cell.x] = kind
+				heights[cell.y][cell.x] = 0
+				painted += 1
+		for nxt in _orthogonal(cell.x, cell.y):
+			if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
+				continue
+			if seen.has(nxt):
+				continue
+			var ndx := nxt.x - origin.x
+			var ndy := nxt.y - origin.y
+			if ndx * ndx + ndy * ndy > limit:
+				continue
+			seen[nxt] = true
+			stack.append(nxt)
+	return painted
+
+func _open_for_water(x: int, y: int) -> bool:
+	if Catalog.in_hell(x, y) or _near_corner(x, y, 6):
+		return false
+	return true
+
+func _trim_clustered_water(grid: Array, sea_cap: int) -> void:
+	var seen := {}
+	var bodies: Array = []
+	for y in range(Catalog.SIZE):
+		for x in range(Catalog.SIZE):
+			var kind := str(grid[y][x])
+			if kind != "sea" and kind != "lake":
+				continue
+			var start := Vector2i(x, y)
+			if seen.has(start):
+				continue
+			var stack: Array[Vector2i] = [start]
+			var body: Array[Vector2i] = []
+			seen[start] = true
+			var sea_here := 0
+			while not stack.is_empty():
+				var cell: Vector2i = stack.pop_back()
+				body.append(cell)
+				if str(grid[cell.y][cell.x]) == "sea":
+					sea_here += 1
+				for nxt in _orthogonal(cell.x, cell.y):
+					if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE or seen.has(nxt):
+						continue
+					var next_kind := str(grid[nxt.y][nxt.x])
+					if next_kind != "sea" and next_kind != "lake":
+						continue
+					seen[nxt] = true
+					stack.append(nxt)
+			bodies.append({"cells": body, "sea": sea_here})
+	var sea_total := 0
+	for body in bodies:
+		sea_total += int(body["sea"])
+	var map_cap := int(float(Catalog.SIZE * Catalog.SIZE) * 0.16)
+	bodies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["cells"].size()) > int(b["cells"].size()))
+	for body in bodies:
+		var cells: Array = body["cells"]
+		if cells.size() <= map_cap and sea_total <= sea_cap:
+			continue
+		var centroid := Vector2.ZERO
+		for cell in cells:
+			centroid += Vector2(cell)
+		centroid /= float(cells.size())
+		cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return Vector2(a).distance_squared_to(centroid) > Vector2(b).distance_squared_to(centroid))
+		var index := 0
+		while index < cells.size():
+			var cell: Vector2i = cells[index]
+			var crowded := cells.size() - index > map_cap
+			var kind := str(grid[cell.y][cell.x])
+			if not crowded and sea_total <= sea_cap:
+				break
+			if not crowded and kind != "sea":
+				index += 1
+				continue
+			if kind == "sea":
+				sea_total -= 1
+			grid[cell.y][cell.x] = "grass"
+			heights[cell.y][cell.x] = 1
+			index += 1
+
+func _carve_creeks(grid: Array, seed: int) -> void:
+	var sources: Array[Vector2i] = []
+	for y in range(8, Catalog.SIZE - 8, 17):
+		for x in range(8, Catalog.SIZE - 8, 19):
+			if str(grid[y][x]) == "mountain":
+				sources.append(Vector2i(x, y))
+	var used := 0
+	for source in sources:
+		if used >= 5:
+			break
+		var x := source.x
+		var y := source.y
+		var drew := false
+		for _step in range(14):
+			var nxt := _lower_height(x, y)
+			if nxt.x < 0:
+				break
+			var ahead := str(grid[nxt.y][nxt.x])
+			if ahead in ["sea", "lake", "river"] or Catalog.in_hell(nxt.x, nxt.y) or _near_corner(nxt.x, nxt.y, 2):
+				break
+			if ahead == "grass":
+				grid[nxt.y][nxt.x] = "river"
+				drew = true
+			x = nxt.x
+			y = nxt.y
+		if drew:
+			used += 1
+	if used == 0 and seed != 0:
+		pass
+
+func _lower_height(x: int, y: int) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_h := int(heights[y][x])
+	for nxt in _orthogonal(x, y):
+		if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
+			continue
+		var level := int(heights[nxt.y][nxt.x])
+		if level < best_h:
+			best_h = level
+			best = nxt
+	return best
+
+func _near_corner(x: int, y: int, radius: int) -> bool:
+	for corner in Catalog.CORNERS:
+		if maxi(absi(x - corner.x), absi(y - corner.y)) <= radius:
+			return true
+	return false
+
 func _hash(ix: int, iy: int, seed: int) -> float:
 	var n := (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
 	n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
 	return float(n & 0xFFFFFF) / float(0xFFFFFF)
 
+
+func _grant_opening(seat: int) -> void:
+	_grant_near(seat, "house")
+	_grant_near(seat, "farm")
+
+func _covers_test_plot(proto: String, x: int, y: int) -> bool:
+	var reserved: Array[Vector2i] = [Vector2i(9, 8), Vector2i(9, 7), Vector2i(9, 4), Vector2i(7, 9), Vector2i(7, 6), Vector2i(7, 5), Vector2i(7, 4), Vector2i(3, 5)]
+	var area := footprint(proto, Vector2i(x, y))
+	for cell in reserved:
+		if area.has_point(cell):
+			return true
+	return false
+
+func _grant_near(seat: int, proto: String) -> void:
+	var corner: Vector2i = Catalog.CORNERS[seat]
+	for y in range(corner.y - 6, corner.y + 7):
+		for x in range(corner.x - 6, corner.x + 7):
+			if seat == 0 and _covers_test_plot(proto, x, y):
+				continue
+			if _build_reason(seat, proto, x, y) != "":
+				continue
+			var spec: Dictionary = Catalog.BUILDINGS[proto]
+			var hp := float(spec["hp"])
+			if kingdoms[seat] == "ming" and proto in ["wall", "corner", "gate", "tower", "keep"]:
+				hp *= Catalog.MING_WALL_HP
+			var structure := _add_structure(seat, proto, x, y, hp, Catalog.MAJOR[kingdoms[seat]], -1)
+			structure["built"] = true
+			return
+
+func _build_seconds(proto: String, seat: int = -1) -> int:
+	var seconds := 8
+	match proto:
+		"wall", "corner":
+			seconds = 2
+		"gate":
+			seconds = 3
+		"house":
+			seconds = 4
+		"farm":
+			seconds = 5
+		"tower":
+			seconds = 6
+		"district":
+			seconds = 32
+	if seat >= 0 and _knows(seat, "masonry"):
+		seconds = maxi(1, int(round(float(seconds) * 0.8)))
+	return seconds
+
+func repairable(site: Dictionary) -> bool:
+	if not survival or site.is_empty() or site.owner != 0 or not site.built or site.get("paid_repair",false): return false
+	if site.proto not in Strategy.DEFENSES or site.hp <= 0 or site.hp >= site.max_hp: return false
+	return tick - int(site.get("hurt_at",-8)) >= 8
+
+const BUILD_RATES := [0.0,1.0,1.7,2.2,2.5]
+func construction_speed(crew: int) -> float:
+	return BUILD_RATES[clampi(crew,0,4)]
+
+func job_capacity(site: Dictionary) -> int:
+	if site.is_empty() or site.hp <= 0: return 0
+	if not site.get("built", true):
+		return (2 if site.proto in ["wall", "corner", "gate"] else 4) if survival else (1 if site.proto in ["wall", "corner", "gate"] else 2)
+	if repairable(site): return 2
+	return Catalog.WORKER_SLOTS if site.proto in ["farm", "gold", "silver"] else 0
+
+func _staff_site(seat: int, payload: Dictionary) -> String:
+	var job := int(payload.get("target", -1))
+	var site: Dictionary = {}
+	for building in structures:
+		if building.id == job and building.owner == seat:
+			site = building
+			break
+	if job_capacity(site) == 0: return "Select your farm, mine or construction site"
+	var add := bool(payload.get("add", true))
+	var workers: Array[Dictionary] = []
+	var staffed := 0
+	for actor in actors:
+		if actor.owner != seat or actor.hp <= 0 or actor.aboard != 0 or not _is_worker(actor): continue
+		if int(actor.get("job_id", -1)) == job:
+			staffed += 1
+			if not add: workers.append(actor)
+		elif add and not actor.has("manual_job") and not actor.has("tactical_path") and int(actor.get("build_id", -1)) == -1:
+			workers.append(actor)
+	if not add:
+		if workers.is_empty(): return "No workers assigned"
+		var released: Dictionary = workers.back()
+		_clear_job(released)
+		released.erase("manual_job")
+		released["manual_idle"] = true
+		return ""
+	if staffed >= job_capacity(site): return "All worker slots are taken"
+	var center := Vector2(occupied_area(site).get_center())
+	workers.sort_custom(func(a, b):
+		if a.has("job_id") != b.has("job_id"): return not a.has("job_id")
+		return center.distance_squared_to(Vector2(a.x, a.y)) < center.distance_squared_to(Vector2(b.x, b.y)))
+	for worker in workers:
+		if _order_work(seat, {"ids":[worker.id], "target":job}).is_empty(): return ""
+	return "No available worker. Recruit one in Foot (E) or reassign one with I."
+
+func _order_work(seat: int, payload: Dictionary) -> String:
+	var ids: Array = payload.get("ids", [])
+	var job := int(payload.get("target", -1))
+	var site: Dictionary = {}
+	var team: Array[Dictionary] = []
+	var pinned := 0
+	for actor in actors:
+		if actor.owner != seat or actor.hp <= 0 or actor.aboard != 0 or not _is_worker(actor): continue
+		if actor.id in ids: team.append(actor)
+		elif int(actor.get("manual_job", -1)) == job: pinned += 1
+	if team.is_empty(): return "Select your own workers first"
+	if job >= 0:
+		for building in structures:
+			if building.id == job and building.owner == seat:
+				site = building
+				break
+		if job_capacity(site) == 0: return "Choose your own farm, mine or construction site"
+		var free:=job_capacity(site)-pinned
+		if free<=0: return "All worker slots are taken"
+		if team.size()>free: team.resize(free)
+		_update_tactical_obstacles()
+		var claimed := {}
+		for actor in team:
+			var path := _job_route(actor, site, claimed)
+			if path.is_empty(): return "No open path to this workplace"
+			claimed[path.back()] = true
+	for actor in team:
+		Orders.clear(actor)
+		actor.erase("manual_idle")
+		actor.erase("tactical_path")
+		actor.erase("tactical_target")
+		if job >= 0: actor["manual_job"] = job
+		else: actor.erase("manual_job")
+	_assign_work()
+	return ""
+
+func _clear_job(actor: Dictionary) -> void:
+	for key in ["job_id", "task_x", "task_y", "face_x", "face_y", "work_path", "work_index"]:
+		actor.erase(key)
+	actor["build_id"] = -1
+	actor["work_proto"] = ""
+	actor["working"] = false
+	actor["farming"] = false
+
+func _at_job(actor: Dictionary) -> bool:
+	return actor.has("task_x") and Vector2(actor.x, actor.y).distance_squared_to(Vector2(actor.task_x, actor.task_y)) < 0.04
+
+func _open_exit(grid: AStarGrid2D, start: Vector2i) -> Array[Vector2i]:
+	# A foundation can be placed directly under its builder. Allow a way out.
+	var blocked := grid.is_point_solid(start)
+	var opened: Array[Vector2i] = []
+	if blocked:
+		var under := _structure_at(start.x, start.y)
+		var bounds := occupied_area(under) if not under.is_empty() else Rect2i(start, Vector2i.ONE)
+		for x in range(bounds.position.x, bounds.end.x):
+			for y in range(bounds.position.y, bounds.end.y):
+				var cell := Vector2i(x, y)
+				if grid.is_in_boundsv(cell) and grid.is_point_solid(cell):
+					grid.set_point_solid(cell, false)
+					opened.append(cell)
+	return opened
+
+func _job_route(actor: Dictionary, site: Dictionary, claimed: Dictionary) -> Array[Vector2i]:
+	var grid: AStarGrid2D = tactical_grids["militia"]
+	var start := Vector2i(actor.x, actor.y)
+	if not grid.is_in_boundsv(start): return []
+	var area := occupied_area(site)
+	var edges: Array[Vector2i] = []
+	for x in range(area.position.x, area.end.x):
+		edges.append(Vector2i(x, area.end.y))
+		edges.append(Vector2i(x, area.position.y - 1))
+	for y in range(area.position.y, area.end.y):
+		edges.append(Vector2i(area.end.x, y))
+		edges.append(Vector2i(area.position.x - 1, y))
+	edges.sort_custom(func(a: Vector2i, b: Vector2i): return start.distance_squared_to(a) < start.distance_squared_to(b))
+	var opened := _open_exit(grid, start)
+	var path: Array[Vector2i] = []
+	for end in edges:
+		if claimed.has(end) or tactical_obstacles.has(end) or not grid.is_in_boundsv(end) or grid.is_point_solid(end): continue
+		path = grid.get_id_path(start, end)
+		if not path.is_empty(): break
+	for cell in opened: grid.set_point_solid(cell)
+	return path
+
+func _take_job(actor: Dictionary, site: Dictionary, crews: Dictionary, claimed: Dictionary) -> bool:
+	var id := int(site.id)
+	if int(crews.get(id, 0)) >= job_capacity(site): return false
+	var reuse := int(actor.get("job_id", -1)) == id and actor.has("work_path")
+	if reuse:
+		var goal := Vector2i(actor.task_x, actor.task_y)
+		reuse = not claimed.has(goal) and not tactical_obstacles.has(goal)
+		for i in range(actor.work_index, actor.work_path.size()):
+			if tactical_obstacles.has(actor.work_path[i]):
+				reuse = false
+				break
+	if not reuse:
+		var route := _job_route(actor, site, claimed)
+		if route.is_empty(): return false
+		var dest := Vector2(route.back()) + Vector2.ONE * 0.5
+		if route.size() > 1: route.pop_front()
+		actor["work_index"] = 0
+		actor["work_path"] = route
+		actor["task_x"] = dest.x
+		actor["task_y"] = dest.y
+		var area := occupied_area(site)
+		var center := Vector2(area.position) + Vector2(area.size) * 0.5
+		actor["face_x"] = center.x
+		actor["face_y"] = center.y
+	actor["job_id"] = id
+	actor["work_proto"] = site.proto
+	actor["build_id"] = -1 if site.built and not repairable(site) else id
+	actor["working"] = _at_job(actor)
+	actor["farming"] = actor.working and site.built and site.proto == "farm"
+	claimed[Vector2i(actor.task_x, actor.task_y)] = true
+	crews[id] = int(crews.get(id, 0)) + 1
+	return true
+
+func _find_job(actor: Dictionary, options: Array, crews: Dictionary, claimed: Dictionary) -> bool:
+	var pos := Vector2(actor.x, actor.y)
+	var choices: Array = []
+	for site in options:
+		if int(crews.get(site.id, 0)) >= job_capacity(site): continue
+		if site.id == actor.get("job_id", -1) and _take_job(actor, site, crews, claimed): return true
+		choices.append(site)
+	choices.sort_custom(func(a, b): return pos.distance_squared_to(Vector2(occupied_area(a).get_center())) < pos.distance_squared_to(Vector2(occupied_area(b).get_center())))
+	for site in choices:
+		if _take_job(actor, site, crews, claimed): return true
+	return false
+
+func _assign_work() -> void:
+	_update_tactical_obstacles()
+	var jobs := {}
+	var sites := [[], [], [], []]
+	var plots := [[], [], [], []]
+	var repairs := []
+	for site in structures:
+		if site.owner < 0 or not job_capacity(site): continue
+		jobs[site.id] = site
+		if repairable(site): repairs.append(site)
+		elif site.built: plots[site.owner].append(site)
+		else: sites[site.owner].append(site)
+	var crews := {}
+	var claimed := {}
+	var automatic: Array[Dictionary] = []
+	var collectors: Array[Dictionary] = []
+	var building := [false, false, false, false]
+	for actor in actors:
+		if actor.owner < 0 or actor.hp <= 0 or actor.aboard != 0 or not _is_worker(actor): continue
+		if actor.get("manual_idle", false) or actor.has("tactical_path"): continue
+		var pin: Dictionary = jobs.get(actor.get("manual_job", -1), {})
+		if pin.is_empty() or pin.owner != actor.owner:
+			actor.erase("manual_job")
+			automatic.append(actor)
+		elif pin.built and not repairable(pin):
+			collectors.append(actor)
+		elif _take_job(actor, pin, crews, claimed):
+			building[actor.owner] = true
+		else:
+			_clear_job(actor)
+	# A spare hand should go to a construction site before a productive farmer.
+	automatic.sort_custom(func(a, b):
+		return (not a.has("job_id") or int(a.get("build_id", -1)) >= 0) and b.has("job_id") and int(b.get("build_id", -1)) == -1)
+	var available: Array[Dictionary] = []
+	for actor in automatic:
+		if _find_job(actor, sites[actor.owner], crews, claimed):
+			building[actor.owner] = true
+		else:
+			available.append(actor)
+	for actor in collectors:
+		# Borrow one gatherer only when no automatic builder is available.
+		if not building[actor.owner] and _find_job(actor, sites[actor.owner], crews, claimed):
+			building[actor.owner] = true
+		elif not _take_job(actor, jobs[actor.manual_job], crews, claimed):
+			# A four-person construction crew becomes a two-person harvest crew.
+			# Release the extra builders instead of pinning them to a full plot.
+			if crews.get(actor.manual_job,0)>=job_capacity(jobs[actor.manual_job]):
+				actor.erase("manual_job")
+				available.append(actor)
+			_clear_job(actor)
+	available.sort_custom(func(a, b): return a.has("job_id") and not b.has("job_id"))
+	for actor in available:
+		if _find_job(actor, plots[actor.owner], crews, claimed): continue
+		if actor.owner != 0 or not _find_job(actor, repairs, crews, claimed): _clear_job(actor)
+
+func _stand_at(structure: Dictionary) -> Vector2:
+	var area := occupied_area(structure)
+	return Vector2(float(area.position.x) + float(area.size.x) * 0.5, float(area.end.y) + 0.4)
+
+func _work_step(actor: Dictionary, seconds: float) -> void:
+	if actor.has("work_path") and not _at_job(actor):
+		if not _follow_route(actor, actor.work_path, "work_index", seconds):
+			actor.erase("work_path")
+	actor["working"] = _at_job(actor)
+	actor["farming"] = actor.working and int(actor.get("build_id", -1)) < 0 and actor.get("work_proto", "") == "farm"
+
+func site_progress(site: Dictionary) -> float:
+	if site.built: return 1.0
+	return clampf((float(site.hp)/site.max_hp-.12)/.88,0.0,.999)
+
+func _raise_sites() -> void:
+	for structure in structures:
+		if float(structure["hp"]) <= 0.0 or (structure.built and not repairable(structure)):
+			continue
+		var present := 0
+		for actor in actors:
+			if int(actor.get("build_id", -1)) != int(structure["id"]) or float(actor["hp"]) <= 0.0:
+				continue
+			if int(actor["aboard"]) == 0 and _at_job(actor):
+				present += 1
+		if present == 0:
+			continue
+		var full := float(structure["max_hp"])
+		var rate:=construction_speed(mini(present,job_capacity(structure))) if survival else float(present)
+		if structure.built:
+			structure.hp = minf(full,structure.hp + (16 if campaign.ranks[1] >= 2 else 8)*rate)
+			continue
+		structure["hp"] = minf(full, float(structure["hp"]) + rate * full / float(_build_seconds(str(structure["proto"]), int(structure["owner"]))))
+		if float(structure["hp"]) >= full:
+			structure["hp"] = full
+			structure["built"] = true
+			Town.finish(self,structure)
+			say("%s finished" % Catalog.BUILDINGS[str(structure["proto"])]["name"])
+
+func _reset_fog() -> void:
+	var cells := Catalog.SIZE * Catalog.SIZE
+	fog_visible = PackedByteArray()
+	fog_visible.resize(cells)
+	fog_explored = PackedByteArray()
+	fog_explored.resize(cells)
+	fog_state = PackedByteArray()
+	fog_state.resize(cells)
+	fog_seen = {}
+	fog_sources = {}
+	fog_lit.clear()
+	fog_changes.clear()
+	fog_previous_serial = -1
+	fog_dirty_chunks = {Vector2i(-1, -1): true}
+
+func fog_value(x: int, y: int) -> int:
+	if x < 0 or y < 0 or x >= Catalog.SIZE or y >= Catalog.SIZE or fog_state.is_empty():
+		return 0
+	return int(fog_state[y * Catalog.SIZE + x])
+
+func sees(x: int, y: int) -> bool:
+	return fog_value(x, y) == 2
+
+func explored(x: int, y: int) -> bool:
+	return x >= 0 and y >= 0 and x < Catalog.SIZE and y < Catalog.SIZE and not fog_explored.is_empty() and fog_explored[y*Catalog.SIZE+x] > 0
+
+func update_fog() -> void:
+	if fog_visible.size() != Catalog.SIZE * Catalog.SIZE:
+		_reset_fog()
+	# Moving within a tile doesn't change sight. Collect the strongest source on
+	# each tile first, and only revisit the union of the old and new lit cells.
+	var sources := {}
+	for building in structures:
+		if building.owner != 0 or building.hp <= 0: continue
+		var cell := Vector2i(building.x, building.y)
+		var radius := 10.0 if building.proto in ["keep","district"] else (10.0 if building.proto == "tower" else 4.5)
+		sources[cell] = maxf(radius, sources.get(cell, 0.0))
+	var share_sight := can_command(0) or last_stand
+	for actor in actors:
+		if actor.hp <= 0 or actor.aboard != 0: continue
+		if actor.owner != 0 and not (share_sight and actor.owner < 0): continue
+		var cell := Vector2i(floori(actor.x), floori(actor.y))
+		var radius := _unit_sight(actor.proto)+(3.0 if actor.get("alert",false) else 0.0)
+		if radius > float(sources.get(cell, 0.0)): sources[cell] = radius
+	if sources != fog_sources or fog_previous_serial < 0:
+		fog_sources = sources
+		var previous := fog_lit
+		fog_lit = PackedInt32Array()
+		fog_visible.fill(0)
+		for cell: Vector2i in sources:
+			_paint_sight(cell.x, cell.y, sources[cell] + float(height_at(cell.x, cell.y)) * Catalog.SIGHT_PER_LEVEL)
+		var changed := PackedInt32Array()
+		for index in previous:
+			if fog_visible[index] == 0:
+				fog_state[index] = 1
+				changed.append(index)
+		for index in fog_lit:
+			if fog_state[index] != 2:
+				fog_state[index] = 2
+				fog_explored[index] = 1
+				changed.append(index)
+		if not changed.is_empty() or fog_previous_serial < 0:
+			fog_previous_serial = fog_serial
+			fog_serial += 1
+			fog_changes = changed
+			for index in changed:
+				fog_dirty_chunks[Vector2i((index % Catalog.SIZE) / 16, index / (Catalog.SIZE * 16))] = true
+	for structure in structures:
+		if float(structure["hp"]) <= 0.0 or int(structure["owner"]) == 0:
+			continue
+		if sees(int(structure["x"]), int(structure["y"])):
+			fog_seen[int(structure["id"])] = true
+func _unit_sight(proto: String) -> float:
+	if not Catalog.UNITS.has(proto):
+		return 6.0
+	var tags: Array = Catalog.UNITS[proto]["tags"]
+	if "worker" in tags:
+		return 5.0
+	if "cavalry" in tags or "ranged" in tags or "air" in tags:
+		return 7.0
+	return 6.0
+
+func _paint_sight(cx: int, cy: int, radius: float) -> void:
+	var reach := int(ceil(radius))
+	var limit := radius * radius
+	for y in range(cy - reach, cy + reach + 1):
+		if y < 0 or y >= Catalog.SIZE:
+			continue
+		for x in range(cx - reach, cx + reach + 1):
+			if x < 0 or x >= Catalog.SIZE:
+				continue
+			var dx := x - cx
+			var dy := y - cy
+			if float(dx * dx + dy * dy) > limit:
+				continue
+			var index := y * Catalog.SIZE + x
+			if not fog_visible[index]:
+				fog_lit.append(index)
+				fog_visible[index] = 1
+
+func remembered(structure_id: int) -> bool:
+	return fog_seen.has(structure_id)
+
+func finish_sites(seat: int = -1) -> void:
+	for structure in structures:
+		if seat >= 0 and int(structure["owner"]) != seat:
+			continue
+		if bool(structure.get("built", true)):
+			continue
+		structure["built"] = true
+		structure["hp"] = float(structure["max_hp"])
+		Town.finish(self,structure)
 
 func build_reason(seat: int, proto: String, x: int, y: int) -> String:
 	if winner != "": return "This match is over"
@@ -1836,15 +3463,17 @@ func income_total(seat: int) -> int:
 	var result := 0
 	var crew := worker_slots(seat)
 	for structure in structures:
-		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0: continue
+		if int(structure["owner"]) != seat or float(structure["hp"]) <= 0 or not bool(structure.get("built", true)): continue
 		var workers := int(crew.get(int(structure["id"]), 0))
 		match str(structure["proto"]):
 			"keep": result += Catalog.KEEP_GOLD_BYZANTINE if kingdoms[seat] == "byzantine" else Catalog.KEEP_GOLD
-			"gold": result += _gold_base(seat) + workers * Catalog.PEASANT_MINE_GOLD
-			"market": result += Catalog.MARKET_GOLD
+			"gold": result += _mine_gold(seat, workers)
+			"market": result += market_yield(seat)
 	for actor in actors:
-		if int(actor["owner"]) == seat and str(actor["proto"]) == "sig-arab-dhow" and float(actor["hp"]) > 0: result += 8
-	return result
+		if int(actor["owner"]) == seat and str(actor["proto"]) == "sig-arab-dhow" and float(actor["hp"]) > 0:
+			result += 8
+			break
+	return result*production_scale()
 
 func _count_actors(seat: int, proto: String) -> int:
 	var result := 0
@@ -1864,8 +3493,8 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":3, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","next_wave_tick"]:
+	var result := {"version":10, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","report_verified","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","study_id","study_left"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 
@@ -1873,8 +3502,33 @@ func restore(data: Dictionary) -> void:
 	setup(int(data["seed"]), data["kingdoms"], int(data["traitor"]), bool(data.get("survival", false)))
 	for key in data:
 		if key not in ["version","seed","kingdoms","traitor","survival"]: set(key,data[key])
-	if survival and int(data.get("version", 1)) < 3 and wave < Catalog.WAVE_COUNT:
-		next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.WAVE_INTERVAL))
+	if int(data.get("version",1))<10:
+		for actor in actors:
+			actor.cooldown=minf(actor.cooldown,attack_interval(actor.proto,actor.owner,actor.get("enraged",false)))
+		for b in structures:
+			if b.proto=="tower":b.cooldown=mini(b.cooldown,Catalog.TOWER_PERIOD)
+	_reindex_buildings()
+	dispatch_trust = clampi(dispatch_trust, 0, 100)
+	var terrain_rows := terrain.size()
+	var terrain_cols := 0 if terrain_rows == 0 else (terrain[0] as Array).size()
+	if terrain_rows != Catalog.SIZE or terrain_cols != Catalog.SIZE or heights.size() != Catalog.SIZE:
+		terrain = _generate(int(data["seed"]))
+	_prepare_tactical_grids()
+	_update_tactical_obstacles()
+	var known := fog_explored
+	_reset_fog()
+	if known.size() == Catalog.SIZE * Catalog.SIZE:
+		fog_explored = known
+		fog_state = known.duplicate()
+	update_fog()
+	if survival and int(data.get("version", 1)) < 4:
+		# Survival used to have only the defender role, even in random-seat saves.
+		if traitor == 0: traitor = 1
+		if wave < Catalog.WAVE_COUNT:
+			next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.WAVE_INTERVAL)) if int(data.get("version", 1)) < 3 else mini(next_wave_tick, tick + Catalog.WAVE_INTERVAL)
+		_prepare_dispatch()
+		if can_command(traitor) and not human[traitor]:
+			_direct_army(0)
 	if survival: _victory()
 	gates.clear()
 	for lane in range(4):
