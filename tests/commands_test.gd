@@ -135,10 +135,24 @@ func run() -> void:
 	var balance:int=g.gold[0]
 	click(m.world_to_screen(m.bodies[tower.id].pick_rect().get_center()))
 	check(tower.get("paid_repair",false),"Repair started via tower click")
+	var body = m.bodies[tower.id]
+	check(body.repair_icon != null and body.repair_icon.visible and body.rapid_repair, "Paid repair shows a gold hammer")
 	g.step()
 	check(tower.hp==tower.max_hp-20 and g.gold[0]==balance-2,"Repair charge")
 	g.step()
 	check(tower.hp==tower.max_hp and not tower.has("paid_repair") and g.gold[0]==balance-4,"Repair finishes automatically")
+	m._sync()
+	check(body.repair_icon != null and not body.repair_icon.visible, "Repair icon clears at full health")
+	var wall: Dictionary = g._structure_at(15,11)
+	wall.hp -= 50
+	wall.hurt_at = g.tick - 8
+	m._sync()
+	var segment = m.bodies[wall.id]
+	check(segment.repair_icon != null and segment.repair_icon.visible and not segment.rapid_repair, "An unselected wall shows free repair")
+	wall.hurt_at = g.tick
+	m._sync()
+	check(segment.repair_icon != null and not segment.repair_icon.visible, "New damage interrupts passive repairs")
+	wall.hp = wall.max_hp
 	press(KEY_L)
 	var before:int=g.gold[0]
 	g.order(0,"build",{"proto":"house","x":6,"y":5})

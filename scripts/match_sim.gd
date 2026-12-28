@@ -69,6 +69,7 @@ var combat_events: Array = []
 const Town = preload("res://scripts/town.gd")
 const Army = preload("res://scripts/army.gd")
 var field_grid: AStarGrid2D
+var breach_routes := {}
 const Strategy = preload("res://scripts/strategy.gd")
 var campaign: Dictionary = Strategy.fresh(3)
 var survival := false
@@ -80,7 +81,7 @@ var dispatch_trust := 100
 var army_target := -1
 var volley_ready: Array[int] = [0, 0, 0, 0]
 var wave := 0
-var next_wave_tick := Catalog.WAVE_INTERVAL
+var next_wave_tick := Catalog.OPENING_DELAY
 var tactical_grids: Dictionary = {}
 var tactical_obstacles: Dictionary = {}
 var navy_route_attempts: Dictionary = {}
@@ -98,6 +99,7 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		kingdoms.append(str(item))
 	traitor = traitor_seat
 	if survival:
+		wave_plans.clear()
 		for number in range(1, Catalog.WAVE_COUNT + 1):
 			wave_plans.append(WavePlan.build(seed, number))
 		_prepare_dispatch()
@@ -1183,9 +1185,14 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if int(actor.get("depart", 0)) > tick and not actor.has("return_path"): return
 	var proto := str(actor["proto"])
 	if survival and actor.owner<0:
-		if not _acquire(actor).is_empty(): return
 		if not actor.has("raid_path") and not actor.has("return_path"):
 			Army.retarget(self,actor,actor.lane)
+		Army.seek_breach(self,actor)
+		var target := _acquire(actor)
+		if not target.is_empty():
+			if target.kind == "structure" and not Catalog.has_tag(proto,"air"):
+				_spread_attackers(actor, target, seconds)
+			return
 		var route: Array = actor.get("raid_path",actor.get("return_path",[]))
 		_follow_route(actor,route,"waypoint",seconds,true)
 		return
@@ -1234,6 +1241,32 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if not _acquire(actor).is_empty():
 		return
 	_follow_route(actor, _path_for(actor), "waypoint", seconds, survival and int(actor["owner"]) < 0)
+
+# Files can converge on the same tile after a breach. Let attackers make
+# room along the face of their objective without interrupting their swings.
+func _spread_attackers(actor: Dictionary, site: Dictionary, seconds: float) -> void:
+	var pos := Vector2(actor.x,actor.y)
+	var area := occupied_area(site)
+	var face := pos.clamp(Vector2(area.position),Vector2(area.end))
+	var tangent := (pos-face).normalized().orthogonal()
+	if tangent == Vector2.ZERO: return
+	var shift := 0.0
+	for other in _nearby(pos.x,pos.y,.72,actor_sectors[1],actors):
+		if other.id == actor.id or other.hp <= 0 or other.owner >= 0: continue
+		var offset := pos - Vector2(other.x,other.y)
+		if offset.length_squared() >= .72*.72: continue
+		var side := offset.dot(tangent)
+		if absf(side) < .001: side = 1.0 if actor.id > other.id else -1.0
+		shift += signf(side) * (.72 - offset.length())
+	if absf(shift) < .01: return
+	var limit := minf(.10, _travel_speed(actor) * seconds)
+	var point := pos + tangent * clampf(shift, -limit, limit)
+	var cell := Vector2i(point.floor())
+	if Catalog.move_factor(_terrain_at(cell.x,cell.y),actor.proto) <= 0 or _ground_block(actor,cell.x,cell.y): return
+	if point.distance_to(point.clamp(Vector2(area.position),Vector2(area.end))) > attack_range(actor): return
+	actor.x = point.x
+	actor.y = point.y
+	movement_tracks[actor.id] = PackedVector3Array([Vector3(point.x,point.y,1.0)])
 
 func _hold_ground(actor: Dictionary, seconds: float) -> void:
 	if not actor.has("post"):
@@ -1575,10 +1608,17 @@ func wave_report(viewer: int) -> Dictionary:
 	var real := int(plan["size"])
 	var public_size := real if reported_size < 0 else reported_size
 	var informed := viewer == traitor or report_verified
+	# Keep the real deadline private. A forged estimate counts down from the
+	# previous departure, even when the traitor sends it partway through a wave.
+	var remaining := maxi(0, next_wave_tick - tick)
+	var forecast := remaining
+	if wave > 0 and public_size != real:
+		forecast = maxi(0, remaining + Catalog.WAVE_DELAYS[public_size] - int(plan.delay))
 	return {
 		"bearing": (Army.bearing(seed_value,wave+1,viewer,viewer) if wave+1 < Catalog.COMMAND_WAVE else "Multiple") if informed else "",
 		"number": wave + 1, "theme": plan["theme"], "debut": plan["debut"], "tip": plan["tip"],
 		"public_size": public_size, "verified": report_verified,
+		"eta": remaining if informed else forecast, "public_eta": forecast,
 		"count": int(plan["total"]) if informed else -1,
 		"actual_size": real if informed else -1,
 	}
@@ -1595,7 +1635,7 @@ func _scout(seat: int) -> String:
 	report_verified = true
 	var report := wave_report(seat)
 	var verdict := "Confirmed" if report["public_size"] == report["actual_size"] else "False report"
-	say("%s! Scouts counted %d enemies for wave %d." % [verdict, report["count"], wave + 1])
+	say("%s! Wave %d · %d enemies · departs in %ds." % [verdict, wave + 1, report.count, report.eta])
 	return ""
 
 func can_command(seat: int) -> bool:
@@ -1661,7 +1701,8 @@ func _spawn_survival_wave() -> void:
 	if not report_verified: _settle_report()
 	wave += 1
 	Strategy.wave_start(self)
-	next_wave_tick = tick + Catalog.WAVE_INTERVAL
+	if wave < Catalog.WAVE_COUNT:
+		next_wave_tick = tick + int(wave_plans[wave].delay)
 	var correction := " · report was false" if reported_size >= 0 and reported_size != int(plan["size"]) else ""
 	say("Wave %d · %s · %d invaders%s" % [wave, plan["theme"], plan["total"], correction])
 	if wave == Catalog.COMMAND_WAVE and not human[traitor] and can_command(traitor):
@@ -1915,6 +1956,7 @@ func _reveal(reason: String) -> void:
 	say(reason)
 
 func _structure_down(structure: Dictionary) -> void:
+	if structure.proto in Town.PARTS: breach_routes.clear()
 	var owner := int(structure["owner"])
 	if str(structure["proto"]) == "keep" and owner >= 0 and not fallen[owner]:
 		fallen[owner] = true
@@ -2065,6 +2107,9 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	var best_order := -1
 	var x := float(actor["x"])
 	var y := float(actor["y"])
+	var raiding := survival and int(actor.owner) < 0
+	var path: Array = actor.get("raid_path",actor.get("return_path",[])) if raiding else []
+	var blocker: Dictionary = {}
 	# A unit can strike any occupied tile, including the far edge of a 4x4 keep.
 	for structure in _nearby(x, y, reach + 3.5, structure_sectors[int(int(actor["owner"]) >= 0)], structures):
 		if float(structure["hp"]) <= 0.0:
@@ -2089,12 +2134,18 @@ func _acquire(actor: Dictionary) -> Dictionary:
 		var dy := clampf(y, plot.position.y, plot.end.y) - y
 		var dist := dx * dx + dy * dy
 		if dist > best_d: continue
+		if raiding and structure.proto in Strategy.PARAPETS:
+			# Never stop to dismantle a wall beside an open lane. Even a
+			# blocking wall comes after other buildings already in reach.
+			if actor.waypoint < path.size() and plot.has_point(path[actor.waypoint]):
+				blocker = structure
+			continue
 		var order := int(structure_search_order.get(int(structure["id"]), -1))
 		if dist == best_d and order < best_order: continue
 		best = structure
 		best_d = dist
 		best_order = order
-	return best
+	return best if not best.is_empty() else blocker
 
 const ACTOR_SECTOR_SIZE := 4.0
 var combat_index_active := false
@@ -2129,6 +2180,7 @@ func _reserve_district(site: Dictionary) -> void:
 		for x in range(area.position.x,area.end.x): reserved_ground[Vector2i(x,y)]=site
 
 func _reindex_buildings() -> void:
+	breach_routes.clear()
 	for sectors in structure_sectors: sectors.clear()
 	structure_search_order.clear()
 	blocked_cells.clear()
@@ -3054,10 +3106,15 @@ func _build_seconds(proto: String, seat: int = -1) -> int:
 		seconds = maxi(1, int(round(float(seconds) * 0.8)))
 	return seconds
 
-func repairable(site: Dictionary) -> bool:
-	if not survival or site.is_empty() or site.owner != 0 or not site.built or site.get("paid_repair",false): return false
-	if site.proto not in Strategy.DEFENSES or site.hp <= 0 or site.hp >= site.max_hp: return false
-	return tick - int(site.get("hurt_at",-8)) >= 8
+# Paid repairs and passive recovery are mutually exclusive. A completed
+# defense never takes a builder away from a work site or resource plot.
+func repair_rate(site: Dictionary) -> int:
+	if site.is_empty() or site.get("kind") != "structure" or site.owner < 0 or not site.built: return 0
+	if site.hp <= 0 or site.hp >= site.max_hp or fallen[site.owner]: return 0
+	if site.get("paid_repair",false): return Orders.REPAIR_HP
+	if not survival or site.proto not in Strategy.DEFENSES: return 0
+	if tick - int(site.get("hurt_at",-Town.REPAIR_WAIT)) < Town.REPAIR_WAIT: return 0
+	return 16 if site.owner == 0 and campaign.ranks[1] >= 2 else 8
 
 const BUILD_RATES := [0.0,1.0,1.7,2.2,2.5]
 func construction_speed(crew: int) -> float:
@@ -3067,7 +3124,6 @@ func job_capacity(site: Dictionary) -> int:
 	if site.is_empty() or site.hp <= 0: return 0
 	if not site.get("built", true):
 		return (2 if site.proto in ["wall", "corner", "gate"] else 4) if survival else (1 if site.proto in ["wall", "corner", "gate"] else 2)
-	if repairable(site): return 2
 	return Catalog.WORKER_SLOTS if site.proto in ["farm", "gold", "silver"] else 0
 
 func _staff_site(seat: int, payload: Dictionary) -> String:
@@ -3214,7 +3270,7 @@ func _take_job(actor: Dictionary, site: Dictionary, crews: Dictionary, claimed: 
 		actor["face_y"] = center.y
 	actor["job_id"] = id
 	actor["work_proto"] = site.proto
-	actor["build_id"] = -1 if site.built and not repairable(site) else id
+	actor["build_id"] = -1 if site.built else id
 	actor["working"] = _at_job(actor)
 	actor["farming"] = actor.working and site.built and site.proto == "farm"
 	claimed[Vector2i(actor.task_x, actor.task_y)] = true
@@ -3238,12 +3294,10 @@ func _assign_work() -> void:
 	var jobs := {}
 	var sites := [[], [], [], []]
 	var plots := [[], [], [], []]
-	var repairs := []
 	for site in structures:
 		if site.owner < 0 or not job_capacity(site): continue
 		jobs[site.id] = site
-		if repairable(site): repairs.append(site)
-		elif site.built: plots[site.owner].append(site)
+		if site.built: plots[site.owner].append(site)
 		else: sites[site.owner].append(site)
 	var crews := {}
 	var claimed := {}
@@ -3257,7 +3311,7 @@ func _assign_work() -> void:
 		if pin.is_empty() or pin.owner != actor.owner:
 			actor.erase("manual_job")
 			automatic.append(actor)
-		elif pin.built and not repairable(pin):
+		elif pin.built:
 			collectors.append(actor)
 		elif _take_job(actor, pin, crews, claimed):
 			building[actor.owner] = true
@@ -3285,8 +3339,7 @@ func _assign_work() -> void:
 			_clear_job(actor)
 	available.sort_custom(func(a, b): return a.has("job_id") and not b.has("job_id"))
 	for actor in available:
-		if _find_job(actor, plots[actor.owner], crews, claimed): continue
-		if actor.owner != 0 or not _find_job(actor, repairs, crews, claimed): _clear_job(actor)
+		if not _find_job(actor, plots[actor.owner], crews, claimed): _clear_job(actor)
 
 func _stand_at(structure: Dictionary) -> Vector2:
 	var area := occupied_area(structure)
@@ -3305,7 +3358,7 @@ func site_progress(site: Dictionary) -> float:
 
 func _raise_sites() -> void:
 	for structure in structures:
-		if float(structure["hp"]) <= 0.0 or (structure.built and not repairable(structure)):
+		if float(structure["hp"]) <= 0.0 or structure.built:
 			continue
 		var present := 0
 		for actor in actors:
@@ -3317,9 +3370,6 @@ func _raise_sites() -> void:
 			continue
 		var full := float(structure["max_hp"])
 		var rate:=construction_speed(mini(present,job_capacity(structure))) if survival else float(present)
-		if structure.built:
-			structure.hp = minf(full,structure.hp + (16 if campaign.ranks[1] >= 2 else 8)*rate)
-			continue
 		structure["hp"] = minf(full, float(structure["hp"]) + rate * full / float(_build_seconds(str(structure["proto"]), int(structure["owner"]))))
 		if float(structure["hp"]) >= full:
 			structure["hp"] = full
@@ -3490,7 +3540,7 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":10, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	var result := {"version":11, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
 	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","report_verified","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","study_id","study_left"]:
 		result[key] = get(key)
 	return result.duplicate(true)
@@ -3505,6 +3555,14 @@ func restore(data: Dictionary) -> void:
 		for b in structures:
 			if b.proto=="tower":b.cooldown=mini(b.cooldown,Catalog.TOWER_PERIOD)
 	_reindex_buildings()
+	if survival and int(data.get("version",1)) < 11:
+		# Old saves could have a worker pinned to a finished fortification.
+		for actor in actors:
+			if not _is_worker(actor): continue
+			var site := Orders.find(self, actor.get("job_id", -1))
+			if site.get("built",false) and site.proto in Strategy.DEFENSES:
+				_clear_job(actor)
+				if actor.get("manual_job",-1) == site.id: actor.erase("manual_job")
 	dispatch_trust = clampi(dispatch_trust, 0, 100)
 	var terrain_rows := terrain.size()
 	var terrain_cols := 0 if terrain_rows == 0 else (terrain[0] as Array).size()
@@ -3522,7 +3580,7 @@ func restore(data: Dictionary) -> void:
 		# Survival used to have only the defender role, even in random-seat saves.
 		if traitor == 0: traitor = 1
 		if wave < Catalog.WAVE_COUNT:
-			next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.WAVE_INTERVAL)) if int(data.get("version", 1)) < 3 else mini(next_wave_tick, tick + Catalog.WAVE_INTERVAL)
+			next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.OPENING_DELAY)) if int(data.get("version", 1)) < 3 else mini(next_wave_tick, tick + Catalog.OPENING_DELAY)
 		_prepare_dispatch()
 		if can_command(traitor) and not human[traitor]:
 			_direct_army(0)

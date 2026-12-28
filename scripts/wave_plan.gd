@@ -14,6 +14,19 @@ const TIPS := {
 	"hell-tidelord": "Attacks faster below half health. Use spears.",
 }
 
+# One point is a single Ember. Heavy armor, flight, siege and the boss
+# give the defender more preparation time even in a compact formation.
+const THREAT := {
+	"hell-ember": 1, "hell-bird": 2, "hell-liar": 3, "hell-ram": 4,
+	"hell-knight": 5, "hell-pyre": 4, "hell-harrier": 3,
+	"hell-crusher": 10, "hell-reaver": 10, "hell-tidelord": 16,
+}
+
+static func tier(strength: int) -> int:
+	if strength <= 24: return 0
+	if strength <= 36: return 1
+	return 2
+
 static func build(seed_value: int, number: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value * 1009 + number
@@ -30,15 +43,14 @@ static func build(seed_value: int, number: int) -> Dictionary:
 		"Skirmishers": "hell-liar", "Heavy riders": "hell-knight",
 	}.get(theme, "hell-ember")
 	var debut: String = Catalog.DEBUTS.get(number, "")
-	var foot := 3 + floori((number - 1) / 7.0)
+	var foot := 5 + floori((number - 1) / 6.0)
 	if theme == "Ember swarm": foot += 1 + floori(number / 12.0)
 	if number >= Catalog.COMMAND_WAVE:
 		# Once four columns can converge, field a single champion with escorts.
-		foot = 3 if theme != "Ember swarm" else 5
-		if number == 21: foot = 4
+		foot = 8 if theme == "Ember swarm" and number != 21 else 6
 	if number == Catalog.WAVE_COUNT:
 		theme = "Last tide"
-		foot = 3
+		foot = 8
 		special = "hell-knight"
 	for lane in range(4):
 		for i in range(foot):
@@ -56,9 +68,14 @@ static func build(seed_value: int, number: int) -> Dictionary:
 		var tier := rng.randi_range(5, floori((number - 1) / 3.0))
 		groups[rng.randi_range(0, 3)].append(Catalog.DEBUTS[tier * 3])
 	var total := 0
-	for group in groups: total += group.size()
+	var strength := 0
+	for group in groups:
+		total += group.size()
+		for proto in group: strength += int(THREAT[proto])
+	var size := tier(strength)
 	var focus := special if debut.is_empty() else debut
 	return {
-		"groups": groups, "total": total, "size": 0 if total <= 12 else (1 if total <= 18 else 2),
+		"groups": groups, "total": total, "size": size, "strength": strength,
+		"delay": Catalog.OPENING_DELAY if number == 1 else Catalog.WAVE_DELAYS[size],
 		"theme": theme, "debut": debut, "tip": TIPS[focus],
 	}

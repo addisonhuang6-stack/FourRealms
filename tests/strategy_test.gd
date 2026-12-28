@@ -75,15 +75,12 @@ func _initialize() -> void:
 	gate.hp -= 100
 	gate.hurt_at = 0
 	b.tick = 7
-	expect(b.job_capacity(gate)==0,"Repairs wait for peace")
+	b.Orders.repair_tick(b)
+	expect(b.repair_rate(gate)==0 and gate.hp==1020,"Repairs wait for peace")
 	b.tick = 8
-	expect(b.order(0,"staff",{"target":gate.id,"add":true}) == "","Manual repair")
-	for worker in b.actors:
-		if worker.get("build_id",-1)==gate.id:
-			worker.x = worker.task_x
-			worker.y = worker.task_y
-	b._raise_sites()
-	expect(is_equal_approx(gate.hp,1036.0),"Masons repair 16 per second")
+	expect(b.job_capacity(gate)==0 and b.order(0,"staff",{"target":gate.id,"add":true}) != "","A completed gate needs no workers")
+	b.Orders.repair_tick(b)
+	expect(is_equal_approx(gate.hp,1036.0),"Masons automatically repair 16 per second")
 	b._spawn_actor(0,"archer",15.5,16.5,0)
 	var bow: Dictionary = b.actors.back()
 	var reach := b.attack_range(bow)

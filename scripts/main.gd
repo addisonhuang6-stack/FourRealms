@@ -110,7 +110,7 @@ func _process(delta: float) -> void:
 	preview_accum += delta
 	if preview_accum >= .08:
 		preview_accum = 0.0
-		if not selected_units.is_empty() or not faded_sites.is_empty(): _reveal_selection()
+		if game.survival or not selected_units.is_empty() or not faded_sites.is_empty(): _reveal_selection()
 		_update_preview()
 
 func _advance_match(seconds: float) -> void:
@@ -141,6 +141,8 @@ func _advance_match(seconds: float) -> void:
 					if unit.is_empty():continue
 					var maximum:float=Catalog.UNITS[unit.proto].hp if target.actor else unit.max_hp
 					target.hp=clampf(unit.hp/maximum,0,1)
+					if not target.actor and target.repair_icon != null:
+						target.show_repair(game.repair_rate(unit) > 0, unit.get("paid_repair",false))
 					target.hit_time=.11
 					target.queue_redraw()
 		if not impacts.is_empty():
@@ -419,6 +421,8 @@ func _sync(simulation_step: bool = false) -> void:
 			if not is_equal_approx(health, holder.hp):
 				holder.hp = clampf(health, 0.0, 1.0)
 				holder.queue_redraw()
+			if not actor and item.owner == 0:
+				holder.show_repair(game.repair_rate(item) > 0, item.get("paid_repair",false))
 	for id in bodies.keys():
 		if alive.has(id): continue
 		var holder: BattleSprite = bodies[id]
@@ -430,6 +434,7 @@ func _sync(simulation_step: bool = false) -> void:
 			holder.queue_free()
 			continue
 		holder.dying = true
+		holder.show_repair(false)
 		holder.queue_redraw()
 		if holder.actor: holder.play("death")
 		else: holder.elapsed = 0.0
@@ -525,6 +530,15 @@ func _reveal_selection()->void:
 		if unit==null or not unit.visible or not unit.actor:continue
 		var chest:=unit.position-Vector2(0,unit.lift+15)
 		if screen.has_point(world_to_screen(chest)):soldiers.append(chest)
+	# Keep a visible raiding party readable as it passes behind a wall.
+	# Never reveal fogged enemies or apply this to hidden terrain.
+	if game.survival:
+		for a in game.actors:
+			if a.owner >= 0: continue
+			var invader: BattleSprite = bodies.get(a.id)
+			if invader == null or not invader.visible: continue
+			var point := invader.position - Vector2(0, invader.lift + 15)
+			if screen.has_point(world_to_screen(point)): soldiers.append(point)
 	var obscuring:={}
 	if not soldiers.is_empty():
 		for item in game.structures:

@@ -28,7 +28,9 @@ func test_rosters() -> void:
 	for number in range(1, 26):
 		var report := game.wave_report(0)
 		var before := game.remaining_invaders()
-		expect(game.next_wave_tick == number * 30, "30s cadence before wave %d" % number)
+		var plan: Dictionary = game.wave_plans[number-1]
+		var delay: int = Rules.OPENING_DELAY if number == 1 else Rules.WAVE_DELAYS[plan.size]
+		expect(game.next_wave_tick - game.tick == delay, "Interval uses the upcoming threat for wave %d" % number)
 		game.tick = game.next_wave_tick
 		game._spawns()
 		expect(game.remaining_invaders() - before == report["count"], "Scout roster matches wave %d" % number)
@@ -44,7 +46,7 @@ func test_reports() -> void:
 	game.setup(3, SEATS, 0, true)
 	game.wave = 20
 	game.tick = 600
-	game.next_wave_tick = 630
+	game.next_wave_tick = 638
 	var real := game.wave_report(0)
 	expect(real["actual_size"] == 2 and real["count"] > 18, "Massive force in the traitor ledger")
 	expect(game.order(1, "traitor", {"action":"report", "size":0}) != "", "Defenders cannot forge")
@@ -52,6 +54,7 @@ func test_reports() -> void:
 	expect(game.order(0, "traitor", {"action":"report", "size":0}) == "", "Pass a massive force off as a small one")
 	var public := game.wave_report(1)
 	expect(public["count"] == -1 and public["actual_size"] == -1 and public["public_size"] == 0, "Public report conceals true numbers")
+	expect(real.eta == 38 and public.eta == 24 and game.next_wave_tick == 638, "Only the public departure estimate changes")
 	expect(game._defense_goal(1) == 4, "AI trusts the forged report")
 	for seat in [1, 2]:
 		game._spawn_actor(seat, "militia", 12.0, 12.0, seat)
@@ -61,18 +64,23 @@ func test_reports() -> void:
 	var copy := Sim.new()
 	copy.restore(game.snapshot())
 	expect(copy.wave_report(1) == public, "Save preserves the false report")
+	copy.tick += 25
+	expect(copy.wave_report(1).eta == 0 and copy.wave_report(0).eta == 13, "An expired bluff does not launch the army")
+	copy._spawns()
+	expect(copy.wave == 20, "Forgery cannot alter the actual schedule")
 	copy.gold[1] = Rules.SCOUT_GOLD - 1
 	expect(copy.order(1, "scout", {}) != "" and not copy.report_verified, "Scouting requires gold")
 	copy.gold[1] = Rules.SCOUT_GOLD
 	expect(copy.order(1, "scout", {}) == "" and copy.gold[1] == 0, "Scout once at the advertised price")
 	expect(copy.order(2, "scout", {}) != "" and copy.wave_report(2)["count"] == real["count"], "All allies see one verified dispatch")
+	expect(copy.wave_report(1).eta == 13 and copy.wave_report(2).eta == 13, "Scouts correct the countdown for all defenders")
 	expect(copy._defense_goal(1) == 9, "AI prioritizes troops after correction")
 	copy._ai_defend(2)
 	expect(copy._soldier_count(2) == 5, "A rival with the same garrison trains after the warning")
 	game = Sim.new()
 	game.restore(copy.snapshot())
 	expect(game.report_verified, "Save preserves scouting")
-	game.tick = 630
+	game.tick = 638
 	game._spawns()
 	expect(game.remaining_invaders() == real["count"] and game.reported_size == -1 and not game.report_verified, "Forgery never changes spawn count, new dispatch resets")
 	expect(game.order(2,"scout",{}) == "" and game.order(0,"traitor",{"action":"report","size":0}) != "", "Verified reports cannot be overwritten")

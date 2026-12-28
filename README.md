@@ -61,7 +61,17 @@ The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° 
 
 ## The 25-wave match
 
-Wave 1 starts at 0:30. Armies approach the walls in groups from changing flanks. The first wave sends three enemies per kingdom. Scouts can reveal the approach direction. New waves start every 30 seconds, even during combat. Wave 21 begins at 10:30 and wave 25 at 12:30. The clock stops at 20:00. Enemies need time to reach the keeps. The top timer counts down to the deadline.
+Wave 1 departs at 0:30 with five enemies per kingdom. Each later departure depends on the strength of the incoming army. The countdown tracks departure from the muster point. Marching time varies by terrain and flank. Multiple waves can be on the field together. The 20-minute deadline still applies.
+
+| Incoming threat | Strength points across four formations | Time since previous departure |
+|---|---:|---:|
+| Small | 24 or fewer | 24 s |
+| Medium | 25–36 | 31 s |
+| Massive | 37 or more | 38 s |
+
+An Ember counts for one point, an Iron Ram for four and the Tidelord for sixteen. The full weights are in [wave_plan.gd](scripts/wave_plan.gd). An elite formation can give you more preparation time than a larger group of Embers.
+
+**Guard the breach.** Ground troops can reroute through a nearby opening. They engage defenders in reach, then attack buildings along the way to the keep. They only stop to batter walls, corners and gates that block their route. A second ring can slow them down. Visible invaders make the buildings that hide them fade temporarily.
 
 - **Defender** — Keep your city alive and clear all 25 waves before time expires. One computer kingdom is a traitor. If an ally falls, its future column marches on you until an army order overrides the route.
 - **Traitor** — Protect your own city while bringing down two rival keeps. Your troops still defend your city. The Hell army can also destroy you if you neglect your own defenses.
@@ -74,17 +84,17 @@ Press **C** to pause and spend your opening point. Gain one more point when wave
 - **Bastion • Shift + E** halves incoming building damage for 18 seconds and increases tower range passively. Guard both entrances and watch the flanks. Leave space on the sides for recruits. Friendly archers beside a completed wall, corner or gate hold position and gain one tile of range, two with Crossfire. Elevation level two or more adds another half tile.
 - **Commerce • Shift + R** hires a Spearman and an Archer for 45 gold, 20 food and two population slots. Ming gets a Crossbowman in the second slot. Later ranks strengthen staffed production, markets and contracts.
 
-After eight seconds without damage, assign one worker to a damaged keep, tower, gate, wall or corner. Automatic workers repair after construction and gathering jobs are filled. Repairs restore 8 HP per second, or 16 with Masons. A destroyed building must be rebuilt.
+After eight seconds without a hit, surviving keeps, towers, gates, walls and corners automatically recover **8 HP/s** for free, or **16 HP/s** with Masons. A green hammer appears above the work. New damage interrupts automatic recovery. Press **K** and click a completed building to start rapid repairs even under fire. A gold hammer means you pay 2 gold per second for up to 20 HP/s. Only one repair rate applies at a time. Both modes leave workers at their regular jobs. A destroyed building must be rebuilt.
 
 ### Dispatches
 
-The left panel estimates the size of the next wave across all four formations. Small means up to 12 enemies, Medium means 13–18 and Massive means 19 or more. Changing the map seed changes the mix of troops and the pattern of forged reports.
+The left panel estimates the incoming threat. After the opening wave, **Est.** marks an unverified countdown. If the traitor reports a massive army as small, the estimate expires after 24 seconds and reads **Overdue?** until departure at 38 seconds. The reverse bluff can bring an army 14 seconds earlier than expected.
 
-As the traitor you see the real count. Select **Small**, **Medium** or **Massive** to send one estimate per wave. Leaving it alone sends the truth. Rivals use these reports to prioritize training until they have 4, 6 or 9 soldiers. An estimate cannot change the roster. The real number is announced when the wave departs.
+As the traitor you see the real count. Select **Small**, **Medium** or **Massive** to send one estimate per wave. Leaving it alone sends the truth. Rivals use these reports to prioritize training until they have 4, 6 or 9 soldiers. The true roster and departure time stay fixed. The real number is announced when the wave departs.
 
 Dispatch trust starts at 100. A false estimate costs 35 points. An accurate report restores 10 up to 100. Each report is scored once, when verified or when the wave departs. Below 50, computer defenders plan for six troops until a scout verifies the actual threat or trust recovers.
 
-As a defender, **Send scouts** spends 10 gold to reveal the exact count to every kingdom, correct any forgery and lock the report until departure. Save this action for a suspicious estimate when gold is tight.
+As a defender, **Send scouts** spends 10 gold to reveal the exact count and correct departure time to every kingdom, expose any forgery and lock the report until departure. Save this action for a suspicious estimate when gold is tight.
 
 ### The final push
 
@@ -138,7 +148,7 @@ Press **Tab** to pause and see the field commands and four keeps. Press it again
 | F5 / F9 | Quick save or load. Saves include groups, bookmarks, queued orders and production remainders. |
 | O | Navy page in legacy siege games. |
 
-[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. Earlier survival saves keep the defender role and move to the 30-second schedule. New saves include current reports, scouting, army orders and volley cooldowns, along with strategy ranks, events and abilities. Survival saves from before the council update receive the points earned by their current wave.
+[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. Current survival saves keep their pending departure time. Subsequent waves follow the new strength tiers. Previous repair crews are released when loading an older save. New saves include current reports, scouting, army orders and volley cooldowns, along with strategy ranks, events and abilities. Survival saves from before the council update receive the points earned by their current wave.
 
 ## Rebuilding the sprites
 
@@ -160,4 +170,4 @@ blender --background --factory-startup --python tools/miniatures/render.py -- ..
 python3 tools/miniatures/install.py ../troops
 ```
 
-Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.
+Check wall breaches, threat estimates and worker-free repairs with `godot --headless --path . --script tests/breach_test.gd`. Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.

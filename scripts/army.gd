@@ -33,6 +33,54 @@ static func route(g, start: Vector2i, end: Vector2i, air: bool) -> Array[Vector2
 	var cells: Array[Vector2i] = grid.get_id_path(start,end)
 	return cells
 
+# A column only needs a short detour to join another file at a breach.
+# Cache both successes and failures until the defensive layout changes.
+static func seek_breach(g, actor: Dictionary) -> void:
+	if C.has_tag(actor.proto,"air"): return
+	var key := "raid_path" if actor.has("raid_path") else "return_path"
+	var path: Array = actor[key]
+	var index: int = actor.waypoint
+	if index + 1 >= path.size(): return
+	var ahead: Vector2i = path[index]
+	var obstacle: Dictionary = g._structure_at(ahead.x,ahead.y)
+	if obstacle.get("proto") not in g.Strategy.PARAPETS: return
+	var start := Vector2i(actor.x,actor.y)
+	var join := index + 1
+	while join < mini(index + 5, path.size()):
+		var cell: Vector2i = path[join]
+		if g._structure_at(cell.x,cell.y).get("proto") not in g.Strategy.PARAPETS: break
+		join += 1
+	if join >= mini(index + 5,path.size()): return
+	var goal: Vector2i = path[join]
+	var pair := Vector4i(start.x,start.y,goal.x,goal.y)
+	if not g.breach_routes.has(pair):
+		g.breach_routes[pair] = _gap_path(g,start,goal)
+	var detour: Array = g.breach_routes[pair]
+	if detour.size() < 2: return
+	var revised := detour.duplicate()
+	revised.append_array(path.slice(join+1))
+	actor[key] = revised
+	actor.waypoint = 1
+
+static func _gap_path(g, start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
+	var grid := AStarGrid2D.new()
+	var area := Rect2i(start-Vector2i(6,6),Vector2i(13,13)).intersection(Rect2i(0,0,C.SIZE,C.SIZE))
+	if not area.has_point(goal): return []
+	grid.region = area
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
+	for y in range(area.position.y,area.end.y):
+		for x in range(area.position.x,area.end.x):
+			var cell := Vector2i(x,y)
+			if cell == start: continue
+			var b: Dictionary = g._structure_at(x,y)
+			# Obey solid terrain and closed fortifications. Buildings behind
+			# the gap are valid objectives and will stop the march in range.
+			if g.field_grid.is_point_solid(cell) or b.get("proto") in g.Strategy.PARAPETS or (cell != goal and b.get("proto") == "tower"):
+				grid.set_point_solid(cell)
+	if grid.is_point_solid(goal): return []
+	return grid.get_id_path(start,goal)
+
 static func retarget(g, actor: Dictionary, target: int) -> void:
 	var start := Vector2i(actor.x,actor.y)
 	var saved := {}

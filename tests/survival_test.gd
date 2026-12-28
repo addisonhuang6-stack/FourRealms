@@ -20,11 +20,11 @@ func _initialize() -> void:
 	game.update_fog()
 	expect(game.explored(Rules.CENTER, Rules.CENTER) and not game.sees(Rules.CENTER, Rules.CENTER), "Explored ground stays remembered after vision leaves.")
 	game.human.fill(true)
-	for i in range(Rules.WAVE_INTERVAL - 1):
+	for i in range(Rules.OPENING_DELAY - 1):
 		game.step()
 	expect(game.wave == 0 and game.remaining_invaders() == 0, "First wave follows the preparation countdown.")
 	game.step()
-	expect(game.wave == 1 and game.remaining_invaders() == 12, "First wave attacks each standing kingdom.")
+	expect(game.wave == 1 and game.remaining_invaders() == 20, "First wave attacks each standing kingdom.")
 	var first: Dictionary = game.actors.back()
 	var start := Vector2(float(first["x"]), float(first["y"]))
 	for i in range(8):
@@ -44,7 +44,9 @@ func _initialize() -> void:
 		game.step()
 		expect(game.wave == number and game.winner.is_empty(), "Wave %d starts before any victory." % number)
 	expect(game._count_actors(-1, "hell-tidelord") == 1, "The final wave includes the Tidelord.")
-	expect(game.tick == 750, "Wave 25 starts at 12:30, leaving 7:30 to finish.")
+	var planned := 0
+	for plan in game.wave_plans: planned += int(plan.delay)
+	expect(game.tick == planned and game.tick <= Rules.SURVIVAL_LIMIT - 240, "Wave 25 keeps at least four minutes for the final pursuit.")
 	var timed_out := Sim.new()
 	timed_out.restore(game.snapshot())
 	timed_out.tick = Rules.SURVIVAL_LIMIT - 2
@@ -57,8 +59,8 @@ func _initialize() -> void:
 	legacy_data["next_wave_tick"] = 90
 	var migrated := Sim.new()
 	migrated.restore(legacy_data)
-	expect(migrated.next_wave_tick == 2 * Rules.WAVE_INTERVAL, "Legacy saves use the new wave schedule.")
-	game.tick += Rules.WAVE_INTERVAL
+	expect(migrated.next_wave_tick == 2 * Rules.OPENING_DELAY, "Legacy saves use the new wave schedule.")
+	game.tick += Rules.WAVE_DELAYS.max()
 	game._spawns()
 	expect(game.wave == Rules.WAVE_COUNT, "No wave is scheduled after the finale.")
 	for actor in game.actors:
@@ -93,13 +95,13 @@ func _initialize() -> void:
 	spilled.human.fill(true)
 	spilled._structure_down(spilled._keep(1))
 	expect(spilled.fallen[1] and spilled.log_lines.back().contains("march on your keep"), "A fallen ally warns that its road changes target.")
-	for i in range(Rules.WAVE_INTERVAL):
+	for i in range(Rules.OPENING_DELAY):
 		spilled.step()
 	var on_road := [0, 0, 0, 0]
 	for actor in spilled.actors:
 		if int(actor["owner"]) < 0 and float(actor["hp"]) > 0.0:
 			on_road[int(actor["lane"])] += 1
-	expect(on_road == [6, 0, 3, 3], "Wave 1 sends the fallen kingdom's formation to the player's flank: %s" % [on_road])
+	expect(on_road == [10, 0, 5, 5], "Wave 1 sends the fallen kingdom's formation to the player's flank: %s" % [on_road])
 	var drill := Sim.new()
 	drill.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
 	drill.human.fill(true)

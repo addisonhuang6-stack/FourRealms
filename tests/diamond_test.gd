@@ -189,6 +189,14 @@ func interface_test()->void:
 	m.controls.select_ids(ids)
 	m._reveal_selection()
 	expect(m.bodies[tower.id].modulate.a==1,"Restore the tower when selection changes")
+	g._spawn_actor(-1,"hell-ember",13.5,13.5,0)
+	g.update_fog()
+	m._sync()
+	m._reveal_selection()
+	expect(m.bodies[tower.id].modulate.a<.5,"A visible invader remains readable after entering the city")
+	m.bodies[g.actors.back().id].visible=false
+	m._reveal_selection()
+	expect(m.bodies[tower.id].modulate.a==1,"An unseen invader cannot reveal its location by fading a tower")
 	m.hud.show_atlas()
 	var atlas=m.hud.atlas
 	atlas.choose_group(atlas.GROUPS.size())

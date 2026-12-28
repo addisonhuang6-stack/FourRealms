@@ -39,6 +39,8 @@ var base_tints: Array[Color] = []
 var full_scale := Vector2.ZERO
 var site_art: Node2D
 var stage := -1
+var repair_icon: Node2D
+var rapid_repair := false
 
 func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	art = metadata
@@ -315,6 +317,35 @@ func _draw() -> void:
 		if stage>=0: tint=Color("fac668")
 		draw_rect(Rect2(-width / 2, anchor.y - 5, width, 4), Color("242321"))
 		draw_rect(Rect2(-width / 2 + 1, anchor.y - 4, (width - 2) * hp, 2), tint)
+
+# Draw above the wall and its neighbours, even when the section is unselected.
+# Only damaged buildings need this layer, and the ring advances on HP changes.
+func show_repair(active: bool, paid: bool = false) -> void:
+	if not active:
+		if repair_icon != null: repair_icon.hide()
+		return
+	if repair_icon == null:
+		repair_icon = Node2D.new()
+		repair_icon.z_index = 4
+		add_child(repair_icon)
+		repair_icon.draw.connect(_draw_repair)
+	rapid_repair = paid
+	repair_icon.position = Vector2(0, pick_rect().position.y - global_position.y - (29 if production >= 0 else 19))
+	repair_icon.show()
+	repair_icon.queue_redraw()
+
+func _draw_repair() -> void:
+	var rim := Color("ffcc52") if rapid_repair else Color("73e6b1")
+	repair_icon.draw_circle(Vector2(0,1), 11.5, Color("140e0ad9"))
+	repair_icon.draw_circle(Vector2.ZERO, 10.5, Color("19222a"))
+	repair_icon.draw_arc(Vector2.ZERO, 9.5, -PI/2, -PI/2 + TAU * hp, 36, rim, 2.0, true)
+	repair_icon.draw_set_transform(Vector2.ZERO, PI/4)
+	repair_icon.draw_rect(Rect2(-1.5,-3,3,10),Color("efaa52"))
+	repair_icon.draw_rect(Rect2(-5,-5,10,4),Color("d9e5ef"))
+	repair_icon.draw_rect(Rect2(-5,-5,10,1),Color.WHITE)
+	repair_icon.draw_set_transform(Vector2.ZERO)
+	repair_icon.draw_rect(Rect2(2,4,5,1.5),rim)
+	repair_icon.draw_rect(Rect2(3.75,2.25,1.5,5),rim)
 
 func _draw_cycle(meter: Node2D) -> void:
 	if production<0 or dying: return

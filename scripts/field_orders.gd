@@ -43,7 +43,11 @@ static func repair(g, seat: int, id: int) -> String:
 
 static func repair_tick(g) -> void:
 	for b in g.structures:
-		if not b.get("paid_repair",false): continue
+		if not b.get("paid_repair",false):
+			if b.hp > 0 and b.hp < b.max_hp:
+				var rate: int = g.repair_rate(b)
+				if rate > 0: b.hp = minf(b.max_hp, b.hp + rate)
+			continue
 		if b.hp<=0 or b.hp>=b.max_hp or g.fallen[b.owner] or g.gold[b.owner]<REPAIR_PRICE:
 			b.erase("paid_repair")
 			if b.owner==0 and b.hp>0 and b.hp<b.max_hp: g.say("Repair stopped · need 2 gold.")

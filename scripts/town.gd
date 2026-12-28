@@ -129,6 +129,7 @@ static func alter(g,seat: int,kind: String,payload: Dictionary) -> String:
 	var remove:=sale_parts(g,site)
 	var refund := reclaim(site)
 	for part in remove: part.hp=0.0
+	g.breach_routes.clear()
 	g.gold[seat]+=refund
 	g._walk_tick=-2
 	g._assign_work()

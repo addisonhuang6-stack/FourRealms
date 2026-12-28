@@ -87,8 +87,8 @@ Peasants do **not** count toward the three-kingdom inner-ring ritual that drops 
 
 Full shifts adds 12 gold or food per minute per worker present at a gold mine or farm. Guilds raises market income from 24 to 60 gold per minute without increasing population capacity. Caravan guards grants 15 gold per successful silver delivery. Contracts cost 45 gold and 20 food for two troops, dropping to 30 gold and 20 food with Caravan guards. Hires still need two population slots and their normal upkeep.
 
-Sengoku houses provide eight slots each. A free worker can repair a surviving defense once it has gone eight seconds without damage. Select the building and use **+ Worker** to give the job priority.
+Sengoku houses provide eight slots each. Surviving defenses show a green hammer and recover 8 HP/s for free after eight seconds without damage. Masons raises this to 16 HP/s. No workers leave construction or resource production to perform repairs.
 
-Use **K** to start paid repairs on a completed building. Each second restores up to 20 HP and costs 2 gold. The job stops when the building is fully repaired, funds run out or you click the building again in repair mode.
+Use **K** to start rapid repairs on a completed building. A gold hammer marks this mode, which replaces automatic recovery and works under fire. Each second restores up to 20 HP and costs 2 gold. The job stops when the building is fully repaired, funds run out or you click the building again in repair mode.
 
 The checks in `tests/commands_test.gd` cover the first five-second payment, income across a save, fractional silver, repairs and sale refunds.

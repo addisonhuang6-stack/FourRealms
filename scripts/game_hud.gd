@@ -359,6 +359,7 @@ func build_right() -> void:
 	time_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wave.add_child(time_label)
 	wave_label = label("", 13, INK)
+	wave_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	wave.add_child(wave_label)
 	shield_bar = ProgressBar.new()
 	shield_bar.show_percentage = false
@@ -376,7 +377,7 @@ func build_right() -> void:
 	worker_button.tooltip_text = "Cycle workers, idle first (I). Shift + I selects all. Right-click a farm, mine or site."
 	worker_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(worker_button)
-	for pair in [["repair","Fix K","Repair · 2 gold for 20 HP per second"],["sell","Sell L","Sell · recover gold from a building"]]:
+	for pair in [["repair","Fix K","Rapid repair · 2 gold for 20 HP/s. Defenses recover free after 8s without damage. No worker needed."],["sell","Sell L","Sell · recover gold from a building"]]:
 		var tool=button(pair[1],func(): host.controls.toggle(pair[0]))
 		tool.add_theme_font_size_override("font_size",13)
 		tool.custom_minimum_size.x=53
@@ -498,9 +499,9 @@ func build_dispatch() -> void:
 	dispatch_status = wrapped_label("", 14)
 	box.add_child(dispatch_status)
 	scout_button = button("Send scouts · %d gold" % host.Catalog.SCOUT_GOLD, func():
-		host.issue("scout", {}, "Scouts checked the numbers for every kingdom.")
+		host.issue("scout", {}, "Scouts confirmed enemy numbers and timing.")
 	)
-	scout_button.tooltip_text = "Reveal the exact count and secure this dispatch against changes."
+	scout_button.tooltip_text = "Verify the enemy count and departure time for all kingdoms. No further forgery is possible."
 	box.add_child(scout_button)
 	forge_row = HBoxContainer.new()
 	box.add_child(forge_row)
@@ -509,7 +510,6 @@ func build_dispatch() -> void:
 			host.issue("traitor", {"action": "report", "size": i}, "Dispatch sent to all three rivals.")
 		)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choice.tooltip_text = "Send this estimate once. It changes how many soldiers the rivals aim to train."
 		forge_row.add_child(choice)
 	command_hint = wrapped_label("", 14, Color("772115"))
 	box.add_child(command_hint)
@@ -545,6 +545,11 @@ func refresh_dispatch(g: RefCounted) -> void:
 	trust_label.text = "Trust %d/100  ·  %s" % [g.dispatch_trust, "Reports trusted" if confident else "Reports ignored"]
 	var can_send: bool = upcoming and insider and not g.revealed and g.reported_size < 0 and not g.report_verified
 	forge_row.visible = can_send
+	if can_send:
+		for i in range(forge_row.get_child_count()):
+			var choice: Button = forge_row.get_child(i)
+			var window: int = host.Catalog.OPENING_DELAY if g.wave == 0 else host.Catalog.WAVE_DELAYS[i]
+			choice.tooltip_text = "Report a %ds interval. The real departure stays fixed." % window
 	scout_button.visible = upcoming and not insider and not g.report_verified
 	scout_button.disabled = g.gold[0] < host.Catalog.SCOUT_GOLD or not g.winner.is_empty()
 	dispatch_status.visible = upcoming
@@ -563,14 +568,15 @@ func refresh_dispatch(g: RefCounted) -> void:
 			var action := "Send an estimate" if can_send else "Sent · rivals aim for %d troops" % g._defense_goal(1)
 			if not confident:
 				action = "Tell the truth to regain trust" if can_send else "Rivals ignore the estimate"
-			dispatch_status.text = "Actual force · %d (%s)\n%s" % [report["count"], sizes[report["actual_size"]], action]
+			var estimate := " · sent %ds" % report.public_eta if not can_send and g.wave > 0 else ""
+			dispatch_status.text = "Actual · %d (%s)%s\n%s" % [report.count, sizes[report.actual_size], estimate, action]
 		elif report["verified"]:
 			var fake: bool = report["actual_size"] != report["public_size"]
 			dispatch_status.modulate = Color("832719") if fake else Color("165843")
 			dispatch_status.text = "%s · %d enemies" % ["False report" if fake else "Confirmed", report["count"]]
 			dispatch_size.text = "%s force" % sizes[report["actual_size"]]
 		else:
-			dispatch_status.text = "Unverified · may be forged" if confident else "Unreliable · scouts can verify"
+			dispatch_status.text = "Threat and timing unverified" if confident else "Unreliable · scouts can verify"
 	else:
 		dispatch_title.text = "FINAL WAVE"
 		dispatch_size.text = "%d invaders left" % g.remaining_invaders()
@@ -1248,7 +1254,6 @@ func refresh() -> void:
 				if selected.has("tactical_path"): state = "Moving"
 				elif selected.has("job_id"):
 					var task := "Building" if int(selected.get("build_id", -1)) >= 0 else "Gathering at"
-					if g.repairable(host.entity(selected.job_id)): task = "Repairing"
 					state = "%s %s" % [task if selected.get("working", false) else "Walking to", host.Catalog.BUILDINGS[selected.work_proto].name]
 				selection_label.text = "Peasant · %s\nRight-click farm, mine or site · A for auto" % state
 			elif selected["kind"] == "actor":
@@ -1264,9 +1269,7 @@ func refresh() -> void:
 				staffing.get_child(0).disabled = present + inbound >= g.job_capacity(selected)
 				staffing.get_child(1).disabled = present + inbound == 0
 				var output := "%d%% · ×%.1f speed" % [int(100*g.site_progress(selected)),g.construction_speed(present) if g.survival else float(present)]
-				if g.repairable(selected):
-					output = "Repair %.1f HP/s" % ((16 if g.campaign.ranks[1] >= 2 else 8)*g.construction_speed(present))
-				elif selected.built:
+				if selected.built:
 					match selected.proto:
 						"farm": output = "+%d food / min" % (g._farm_food(0, present)*g.production_scale())
 						"gold": output = "+%d gold / min" % (g._mine_gold(0, present)*g.production_scale())
@@ -1275,7 +1278,12 @@ func refresh() -> void:
 		if selected.get("owner")==0 and selected.get("built",false) and selected.proto in ["keep","range","barracks","stable","siege"]:
 			selection_label.text+=" · Right-click to rally"
 	_town_controls(g,inspected)
-	if inspected.get("paid_repair",false): selection_label.text+=" · Repair +20 HP/s"
+	if inspected.get("owner") == 0 and inspected.get("built",false) and inspected.hp < inspected.max_hp:
+		var rate: int = g.repair_rate(inspected)
+		if rate > 0:
+			selection_label.text += " · +%d HP/s · %s" % [rate,"2 gold/s" if inspected.get("paid_repair",false) else "Auto"]
+		elif g.survival and not g.fallen[0] and inspected.proto in S.DEFENSES and inspected.has("hurt_at"):
+			selection_label.text += " · Auto repair in %ds" % (Town.REPAIR_WAIT - g.tick + int(inspected.hurt_at))
 	if not host.controls.mode.is_empty(): selection_label.text=host.controls.HINTS[host.controls.mode]+" · Esc cancels"
 	if Time.get_ticks_msec()/1000.0>status_until:message_label.text="K repair · L sell · Space alert · Tab commands · F5 save · F9 load"
 	var logs: String="\n".join(g.log_lines.slice(maxi(0,g.log_lines.size()-5)))
@@ -1304,7 +1312,7 @@ func refresh_survival(g: RefCounted) -> void:
 	shield_bar.max_value = host.Catalog.WAVE_COUNT
 	shield_bar.value = g.wave
 	shield_label.text = "Waves started %d / %d · enemies on the field %d" % [g.wave, host.Catalog.WAVE_COUNT, incoming]
-	var wait: int = maxi(0, g.next_wave_tick - g.tick)
+	var report: Dictionary = g.wave_report(0)
 	var standing := 0
 	for ally in range(1, 4):
 		if not g.fallen[ally]:
@@ -1327,7 +1335,16 @@ func refresh_survival(g: RefCounted) -> void:
 	else:
 		var tech_tip := "" if g._knows(0, "wheelbarrow") else "V opens Tech. "
 		objective_label.text = "Defend the town\n%s%s" % [tech_tip, allies]
-	wave_label.text = "Next in %ds" % wait if g.wave < host.Catalog.WAVE_COUNT else "%d left" % incoming
+	wave_label.tooltip_text = "Time until departure. Small 24s · Medium 31s · Massive 38s. Send scouts to verify."
+	if report.is_empty():
+		wave_label.text = "%d left" % incoming
+		wave_label.tooltip_text = "Clear all remaining enemies."
+	elif report.verified or g.traitor == 0 or g.wave == 0:
+		wave_label.text = "Next in %ds" % report.eta
+		if g.wave == 0: wave_label.tooltip_text = "The opening preparation lasts 30 seconds."
+	else:
+		wave_label.text = "Est. %ds" % report.eta if report.eta > 0 else "Overdue?"
+		if report.eta == 0: dispatch_status.text = "Estimate expired · send scouts"
 
 func build_overlay() -> void:
 	modal_scrim=ColorRect.new();modal_scrim.color=Color(0.02,0.04,0.05,.42);modal_scrim.z_index=9;add_child(modal_scrim);modal_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1358,7 +1375,7 @@ func show_atlas() -> void:
 func show_start() -> void:
 	menu_open=false
 	clear_overlay();overlay_box.add_child(label("Four Realms: Hell Gate",30,GOLD))
-	overlay_box.add_child(wrapped_label("25 waves   ·   30 seconds apart   ·   20 minute limit", 17, MUTED))
+	overlay_box.add_child(wrapped_label("25 waves   ·   24–38s between waves   ·   20 minute limit", 17, MUTED))
 	overlay_box.add_child(label("Your role", 13, GOLD))
 	var role := OptionButton.new()
 	role.name = "Role"

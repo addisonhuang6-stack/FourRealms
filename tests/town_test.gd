@@ -113,7 +113,7 @@ func invasion() -> void:
 		expect(a.raid_path.size()>9 and a.pace>0 and a.column==0,"Live marching column")
 		for cell in a.raid_path:
 			if g.terrain[cell.y][cell.x] in ["mountain","sea","lake"]: failed+=1; push_error("Invalid march")
-	expect(files.size()==3 and g.remaining_invaders()==12,"Three different files at each keep")
+	expect(files.size()==5 and g.remaining_invaders()==20,"Five different files at each keep")
 	var loaded:=Sim.new()
 	loaded.restore(g.snapshot())
 	expect(loaded.actors.back().raid_path==g.actors.back().raid_path,"Formation survives save and load")

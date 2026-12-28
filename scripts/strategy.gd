@@ -32,7 +32,7 @@ const RANKS := [
 	],
 	[
 		["Brace", "Shift+E halves damage to buildings for 18s. Towers gain 1 range. 60s cooldown."],
-		["Masons", "Repairs improve from 8 to 16 HP/s. Walls and gates gain 40% HP."],
+		["Masons", "Automatic repairs rise from 8 to 16 HP/s. Walls and gates gain 40% HP."],
 		["Crossfire", "Towers deal 4 more damage. Archers beside walls gain another 1 range."],
 		["Watch rotation", "Towers fire every 2 seconds instead of 3."],
 		["Layered defense", "Brace reloads in 40s. While braced, towers inflict double damage."],
