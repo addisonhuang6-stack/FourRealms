@@ -60,12 +60,13 @@ static func stance(g, seat: int, action: String, ids: Array) -> String:
 	var team: Array[Dictionary]=[]
 	var middle:=Vector2.ZERO
 	for actor in g.actors:
-		if actor.owner!=seat or actor.hp<=0 or actor.aboard!=0 or actor.id not in ids: continue
+		if actor.owner!=seat or actor.hp<=0 or actor.aboard!=0 or actor.proto=="trade-cart" or actor.id not in ids: continue
 		if action in ["deploy","guard"] and g._is_worker(actor): continue
 		team.append(actor)
 		middle+=center(actor)
 	if team.is_empty(): return "Select your troops first."
 	middle/=team.size()
+	for unit in team: unit.erase("envoy")
 	if action=="scatter":
 		g._update_tactical_obstacles()
 		var moved:=0

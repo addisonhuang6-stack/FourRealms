@@ -12,6 +12,8 @@ Use **Menu → Restart Match → Restart Now** for a fresh start with the same s
 
 **Shift + M** or **Sight map** above the minimap pauses play for a tactical view. The green outline marks current sight. Grey terrain is remembered and dark tiles are unexplored. The four kingdom buttons change sectors without granting vision. Click a point to move the camera there, right-click to switch between a 40×40 sector and the world, or press **Esc** to leave the camera alone. Closing the map restores the previous pause state. The traitor has full vision.
 
+**Diplomacy** is on the right side of the sight map. Use **Orders** to pick a kingdom and send a beacon, exchange sight from one tower or propose a land trade. **Letters** lists requests and replies. Close the map to let couriers and troops move. One detachment of up to three existing soldiers can reinforce another city or escort your cart. Only delivered cargo reaches the other kingdom. During wave 20, use **Summit** to vote before wave 21 departs. Three votes pass a plan. [四國外交操作指南](DIPLOMACY.md)
+
 The battlefield opens with the resource strip, wave clock, command tabs and minimap. Click a tab to open its orders. Click it again to close it. **More** contains the town overview, worker, repair and sell commands, camera shortcuts and the optional event log. Select a unit or building to show its actions along the bottom.
 
 ## Technology through construction
@@ -221,3 +223,5 @@ python3 tools/miniatures/install.py ../troops
 ```
 
 Check wall breaches, threat estimates and worker-free repairs with `godot --headless --path . --script tests/breach_test.gd`. Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.
+
+Run `godot --headless --path . --script tests/diplomacy_test.gd` for requests, troop movement, vision, trade, saves and ballots. The menu suite also clicks through the diplomacy controls.

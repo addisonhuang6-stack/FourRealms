@@ -177,6 +177,7 @@ static var UNITS := {}
 
 static func _static_init() -> void:
 	UNITS = {
+	"trade-cart": _u("Supply cart", 0, 0, 0, 0, 100, 0, 1.0, 0, 0.68, ["convoy"], ""),
 	"peasant": _u("Peasant", 0, 0, 1, 0, 40, 0, 0.0, 0.0, 0.55, ["worker"], "keep"),
 	"militia": _u("Militia", 15, 0, 1, 1, 45, 7, 0.6, 1.2, 0.55, ["infantry"], "keep"),
 	"spear": _u("Spearman", 30, 0, 1, 1, 70, 9, 0.9, 1.4, 0.5, ["infantry", "anti_large"], "barracks"),

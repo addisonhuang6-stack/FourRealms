@@ -8,6 +8,7 @@ var resource_icons:Array[Control]=[]
 var preview_country:=""
 var surfaces: Array[PanelContainer]=[]
 var chip_plates:Array[PanelContainer]=[]
+var open_sight: Button
 var sight := preload("res://scripts/sight_map.gd").new()
 var command_panel := preload("res://scripts/shortcut_guide.gd").new()
 const FrontMenu = preload("res://scripts/front_menu.gd")
@@ -561,7 +562,7 @@ func build_left() -> void:
 	map=MiniMap.new()
 	map.setup(host)
 	mp.add_child(map)
-	var open_sight := button("Sight map    Shift + M",sight.open)
+	open_sight = button("Sight map    Shift + M",sight.open)
 	open_sight.add_theme_font_size_override("font_size",14)
 	add_child(open_sight)
 	open_sight.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -1160,6 +1161,9 @@ func _process(delta: float) -> void:
 # the active fighter's two lines when advancing the simulation clock.
 func refresh_fighter(selected: Dictionary) -> void:
 	if selected.get("kind") != "actor" or selected.proto == "peasant": return
+	if selected.proto=="trade-cart":
+		selection_label.text="Supply cart  ·  %d HP\nShift + M    Diplomacy" % selected.hp
+		return
 	var spec: Dictionary = host.Catalog.UNITS[selected.proto]
 	if selected.has("muster") and selected.has("tactical_path"):
 		selection_label.text = "%s · Forming ranks\nRight-click to move · S to hold here" % spec.name
@@ -1174,6 +1178,10 @@ func refresh_fighter(selected: Dictionary) -> void:
 func refresh() -> void:
 	if host==null or resource_values.is_empty():return
 	var g=host.game;var seat = host.view_seat
+	if open_sight:
+		var unread: int=g.diplomacy.unread
+		open_sight.text="Sight map    Shift + M" if unread==0 else "Sight map   (%d)   Shift + M" % unread
+		open_sight.tooltip_text="Diplomacy · letters, trade and summit"
 	var country:String=preview_country if overlay.visible and not preview_country.is_empty() else g.kingdoms[0]
 	if country!=skin.country: apply_country(country)
 	_update_cost_hint()

@@ -287,6 +287,19 @@ func _draw_mark() -> void:
 			draw_colored_polygon(PackedVector2Array([Vector2(-3, top + 16), Vector2(4, top + 8), Vector2(1, top + 28), Vector2(-7, top + 24)]), Color("6d3c86"))
 			draw_polyline(PackedVector2Array([Vector2(4, top + 8), Vector2(1, top + 28), Vector2(-7, top + 24)]), Color("f4e7ff"), 1.2)
 
+func _draw_cart(tint: Color) -> void:
+	draw_set_transform(Vector2(11,-lift))
+	draw_line(Vector2(-13,-5),Vector2(4,-3),Color("623f24"),2)
+	draw_colored_polygon(PackedVector2Array([Vector2(-8,-10),Vector2(8,-7),Vector2(8,-1),Vector2(-8,-4)]),Color("8c572d"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-8,-10),Vector2(-3,-15),Vector2(12,-12),Vector2(8,-7)]),Color("efd6a2"))
+	draw_colored_polygon(PackedVector2Array([Vector2(8,-7),Vector2(12,-12),Vector2(12,-5),Vector2(8,-1)]),Color("563921"))
+	draw_polyline(PackedVector2Array([Vector2(5,-13),Vector2(0,-8),Vector2(0,-3)]),tint,3)
+	for x in [-5,6]:
+		var hub:=Vector2(x,-1+x*.16)
+		draw_circle(hub,3.6,Color("37281d"))
+		draw_circle(hub,1.9,Color("d5985d"))
+	draw_set_transform(Vector2.ZERO)
+
 func _draw() -> void:
 	var tint: Color = TEAMS[seat] if seat >= 0 else Color("e87565")
 	if dying: return
@@ -301,6 +314,7 @@ func _draw() -> void:
 		else:
 			draw_arc(Vector2.ZERO, half.x - 1, .2, PI - .2, 12, tint, 2.2)
 		draw_set_transform(Vector2.ZERO)
+		if proto=="trade-cart": _draw_cart(tint)
 		_draw_mark()
 
 	else:

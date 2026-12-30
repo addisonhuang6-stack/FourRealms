@@ -4,6 +4,9 @@ extends RefCounted
 const Orders = preload("res://scripts/field_orders.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 
+const D = preload("res://scripts/diplomacy.gd")
+var diplomacy: Dictionary = D.fresh()
+
 # Remainders are sixtieths of a resource and tenths of refined silver.
 var production_credit := [Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO]
 var refining_credit := [0,0,0,0]
@@ -94,6 +97,7 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 	studied = [{}, {}, {}, {}]
 	tech_tier = [0, 0, 0, 0]
 	survival = defend_waves
+	diplomacy = D.fresh()
 	seed_value = seed
 	campaign = Strategy.fresh(seed)
 	kingdoms = []
@@ -211,6 +215,7 @@ func step(movement_seconds: float = 1.0) -> void:
 	Orders.repair_tick(self)
 	update_fog()
 	_combat(movement_seconds,true)
+	if survival: D.tick(self)
 	_cleanup()
 	_spawns()
 	if not survival:
@@ -246,12 +251,13 @@ func food_upkeep_total(seat: int) -> int:
 	var mouths := 0
 	for actor in actors:
 		if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
-			mouths += Catalog.FOOD_MOUTH
+			if actor.proto!="trade-cart": mouths += Catalog.FOOD_MOUTH
 	return mouths
 
 func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if fallen[seat]:
 		return "That kingdom has already fallen"
+	if kind == "diplomacy": return D.order(self,seat,payload)
 	if kind in ["doctrine", "ability", "event"]:
 		if seat != 0 or not survival: return "War Council unavailable."
 		var branch := int(payload.get("branch", -1))
@@ -313,8 +319,9 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 			default_stance[seat] = stance
 		for actor in actors:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0 and (ids.is_empty() or int(actor["id"]) in ids):
-				if _is_worker(actor):
+				if _is_worker(actor) or actor.proto=="trade-cart":
 					continue
+				actor.erase("envoy")
 				Orders.clear(actor)
 				actor["stance"] = stance
 				actor.erase("sortie")
@@ -544,6 +551,7 @@ func training_site(proto: String) -> String:
 	return "keep" if survival and proto=="archer" else Catalog.UNITS[proto].building
 
 func train_reason(seat: int, proto: String) -> String:
+	if proto=="trade-cart": return "Trade carts require an accepted exchange."
 	if winner != "":
 		return "This match is over"
 	if fallen[seat]:
@@ -739,7 +747,7 @@ func _ai_defend(seat: int) -> void:
 			if delta.length() < nearest:
 				nearest = delta.length()
 				intercept = delta.normalized()
-		elif actor.owner == seat and not _is_worker(actor):
+		elif actor.owner == seat and not _is_worker(actor) and not actor.has("envoy") and actor.proto!="trade-cart":
 			actor["alert"] = true
 			if actor.stance == "siege":
 				actor.stance = "defend"
@@ -879,7 +887,7 @@ func _mine_gold(seat: int, workers: int) -> int:
 func _soldier_count(seat: int) -> int:
 	var count := 0
 	for actor in actors:
-		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor):
+		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor) or actor.proto=="trade-cart":
 			continue
 		if Catalog.has_tag(str(actor["proto"]), "navy"):
 			continue
@@ -1008,7 +1016,7 @@ func _upkeep() -> void:
 		var owned: Array = []
 		for actor in actors:
 			if int(actor["owner"]) == seat and float(actor["hp"]) > 0.0:
-				owned.append(actor)
+				if actor.proto!="trade-cart": owned.append(actor)
 		owned.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			var asilver := int(Catalog.UNITS[a["proto"]]["silver"])
 			var bsilver := int(Catalog.UNITS[b["proto"]]["silver"])
@@ -1109,7 +1117,7 @@ func _update_tactical_obstacles() -> void:
 				grid.set_point_solid(cell)
 	tactical_obstacles = occupied
 
-func _order_tactical(seat: int, payload: Dictionary, reuse_grid := false) -> String:
+func _order_tactical(seat: int, payload: Dictionary, reuse_grid := false, issued_ids: Variant=null) -> String:
 	var destination: Vector2i = payload["cell"]
 	if not Rect2i(0, 0, Catalog.SIZE, Catalog.SIZE).has_point(destination):
 		return "Choose a place on the map"
@@ -1124,7 +1132,7 @@ func _order_tactical(seat: int, payload: Dictionary, reuse_grid := false) -> Str
 	var reserved := {}
 	var issued := 0
 	for actor in actors:
-		if int(actor["owner"]) != seat or not selected.has(int(actor["id"])) or float(actor["hp"]) <= 0 or int(actor["aboard"]) != 0:
+		if int(actor["owner"]) != seat or actor.proto=="trade-cart" or not selected.has(int(actor["id"])) or float(actor["hp"]) <= 0 or int(actor["aboard"]) != 0:
 			continue
 		var slot:Vector2i=slots.get(actor.id,destination)
 		slot=slot.clamp(Vector2i.ZERO,Vector2i.ONE*(Catalog.SIZE-1))
@@ -1160,6 +1168,8 @@ func _order_tactical(seat: int, payload: Dictionary, reuse_grid := false) -> Str
 		# A same-cell order still has a destination and may need to center the unit.
 		if cells.size()>1: cells.pop_front()
 		Orders.set_leg(actor,payload)
+		if issued_ids!=null: issued_ids.append(actor.id)
+		elif not reuse_grid: actor.erase("envoy")
 		actor.erase("muster")
 		if _is_worker(actor):
 			_clear_job(actor)
@@ -1213,6 +1223,9 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 		return
 	if int(actor.get("depart", 0)) > tick and not actor.has("return_path"): return
 	var proto := str(actor["proto"])
+	if proto=="trade-cart":
+		D.Trade.move(self,actor,seconds)
+		return
 	if survival and actor.owner<0:
 		if not actor.has("raid_path") and not actor.has("return_path"):
 			Army.retarget(self,actor,actor.lane)
@@ -1549,7 +1562,7 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 	var pending:Array[Dictionary]=[]
 	if whole_second: _second_attacks(pending)
 	for actor in actors:
-		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0 or _is_worker(actor):
+		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0 or _is_worker(actor) or actor.proto=="trade-cart":
 			continue
 		var proto := str(actor["proto"])
 		# Quantize to tenths instead of subtracting floats until they drift.
@@ -1776,12 +1789,14 @@ func _spawn_survival_wave() -> void:
 	if wave >= Catalog.WAVE_COUNT: return
 	_start_recovery()
 	if next_wave_tick < 0 or tick < next_wave_tick: return
+	if wave==20: D.resolve(self)
 	var plan: Dictionary = wave_plans[wave]
 	var estimate: int = plan.size if reported_size < 0 else reported_size
 	active_dispatch = {"number":wave+1, "departed":tick, "public_size":estimate, "trusted":trusts_dispatch(),
 		"theme":plan.theme, "debut":plan.debut, "tip":plan.tip}
 	_settle_report()
 	wave += 1
+	if wave==20: D.convene(self)
 	wave_start_count = plan.total
 	next_wave_tick = -1
 	Strategy.wave_start(self)
@@ -1977,7 +1992,7 @@ func _carriers() -> void:
 		if float(actor["hp"]) > 0.0 and Catalog.has_tag(str(actor["proto"]), "carrier") and int(actor["aboard"]) == 0:
 			transports.append(actor)
 	for actor in actors:
-		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0 or Catalog.has_tag(str(actor["proto"]), "navy"):
+		if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0 or actor.proto=="trade-cart" or Catalog.has_tag(str(actor["proto"]), "navy"):
 			continue
 		if str(actor["stance"]) != "siege":
 			continue
@@ -2373,7 +2388,7 @@ func _path_for(actor: Dictionary) -> Array:
 func _fort_at(cell: Vector2i, mover: int) -> Dictionary:
 	var site := _structure_at(cell.x,cell.y)
 	if site.is_empty() or site.proto not in Town.PARTS: return {}
-	if site.owner == mover and site.proto == "gate" and site.built: return {}
+	if (site.owner == mover or (survival and mover>=0 and site.owner>=0)) and site.proto == "gate" and site.built: return {}
 	return site
 
 func _fort_between(start: Vector2, end: Vector2, mover := -1) -> Dictionary:
@@ -2421,6 +2436,7 @@ func _ground_block(actor: Dictionary, x: int, y: int) -> bool:
 	var blocker: Dictionary = _structure_at(x,y)
 	if blocker.is_empty() or float(blocker["hp"]) <= 0.0:
 		return false
+	if survival and actor.owner>=0 and blocker.owner>=0 and blocker.proto=="gate" and blocker.built: return false
 	if int(blocker["owner"]) == int(actor["owner"]):
 		return survival and actor.owner>=0 and (blocker.proto in ["wall","corner","tower"] or (blocker.proto=="gate" and not blocker.built))
 	var proto := str(blocker["proto"])
@@ -3330,6 +3346,7 @@ func update_fog() -> void:
 	# Moving within a tile doesn't change sight. Collect the strongest source on
 	# each tile first, and only revisit the union of the old and new lit cells.
 	var sources := {}
+	for tower in D.shared_towers(self,0): sources[Vector2i(tower.x,tower.y)]=10.0
 	for building in structures:
 		if building.owner != 0 or building.hp <= 0: continue
 		var cell := Vector2i(building.x, building.y)
@@ -3465,8 +3482,8 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":15, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","clear_percent","wave_start_count","raid_queue","active_dispatch","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
+	var result := {"version":16, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","clear_percent","wave_start_count","raid_queue","diplomacy","active_dispatch","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 

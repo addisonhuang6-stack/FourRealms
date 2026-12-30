@@ -51,7 +51,7 @@ const SECTIONS := [
 		["滾輪／點小地圖|Wheel / click minimap", "縮放／快速移動鏡頭", "Zoom / jump to location"],
 		["H   /   F", "返回主堡／切換跟隨所選單位", "Home / toggle follow selected unit"],
 		["Space   /   J", "最近警報或信標／輪看最後殘敵", "Last alert or beacon / final stragglers"],
-		["Shift + M", "視野圖，左鍵定位／右鍵縮放", "Sight map · left to jump, right to zoom"],
+		["Shift + M", "視野圖與外交，左鍵定位／右鍵縮放", "Sight & diplomacy · left jump, right zoom"],
 		["Shift + L", "顯示／隱藏地形等高線", "Toggle terrain contours"],
 		["Ctrl + F1–F4", "儲存所選己方建築或視角", "Save a friendly building or view"],
 		["Shift + F1", "前往第 1 個書籤", "Recall bookmark 1"],

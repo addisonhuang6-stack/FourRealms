@@ -132,7 +132,7 @@ static func use(g, branch:int, ids:Array) -> String:
 			var squad := []
 			var deployed := 0
 			for actor in g.actors:
-				if actor.owner != 0 or actor.hp <= 0 or actor.aboard or g._is_worker(actor) or C.has_tag(actor.proto,"navy"): continue
+				if actor.owner != 0 or actor.hp <= 0 or actor.aboard or actor.proto=="trade-cart" or g._is_worker(actor) or C.has_tag(actor.proto,"navy"): continue
 				if not ids.is_empty() and actor.id not in ids: continue
 				squad.append(actor.id)
 				if actor.get("sortie",false) or (field(actor) and not actor.get("withdraw",false)): deployed += 1
@@ -223,7 +223,7 @@ static func event_order(g, id:String, option:int) -> String:
 static func tick(g) -> void:
 	if g.campaign.ranks[0] < 3: return
 	for a in g.actors:
-		if a.owner != 0 or a.hp <= 0 or a.aboard or g._is_worker(a): continue
+		if a.owner != 0 or a.hp <= 0 or a.aboard or a.proto=="trade-cart" or g._is_worker(a): continue
 		if not C.has_tag(a.proto,"navy") and g.tick - maxi(a.get("last_attack",-1),a.get("hurt_at",-1)) >= 6:
 			a.hp = minf(C.UNITS[a.proto].hp,a.hp+3)
 

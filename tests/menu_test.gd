@@ -104,6 +104,41 @@ func sight_map():
 	expect(m.paused and not board.visible and not h.modal_scrim.visible,"Closing a chart opened while paused keeps the pause")
 	m.paused=false
 
+func diplomacy_desk():
+	var board=h.sight
+	var g=m.game
+	m.paused=true
+	key(KEY_M,false,true)
+	await settle()
+	expect(board.envoy.visible and board.envoy.tab==0,"Orders share the paused sight map")
+	await press("Pick  (8, 8)")
+	await click(board.chart.get_global_rect().get_center())
+	expect(board.visible and board.envoy.target.distance_to(Vector2i(20,20))<2,"Place beacon without jumping the camera")
+	await press("Send beacon")
+	expect(g.diplomacy.letters.size()==1 and g.diplomacy.letters[0].goal==board.envoy.target,"Send map coordinates")
+	key(KEY_ESCAPE)
+	g.order(2,"diplomacy",{"action":"send","other":0,"kind":"aid"})
+	h.refresh()
+	expect("(" in h.open_sight.text,"Unopened letter counter")
+	key(KEY_M,false,true)
+	await settle()
+	expect(board.envoy.tab==1 and g.diplomacy.unread==0,"Open incoming letter and acknowledge it")
+	g.food[0]=100
+	await press("Send 40 food")
+	expect(g.food[0]==60 and g.diplomacy.letters.size()==1,"Reply once without freeing a locked button")
+	key(KEY_ESCAPE)
+	g.wave=20
+	g.D.convene(g)
+	key(KEY_M,false,true)
+	await settle()
+	expect(board.envoy.tab==2,"Wave 20 highlights the summit")
+	await press("Hold each city")
+	expect(g.diplomacy.summit.votes.get(0)==0,"Cast a vote by clicking the plan")
+	key(KEY_ESCAPE)
+	g.wave=0
+	g.diplomacy=g.D.fresh()
+	m.paused=false
+
 func title_guide():
 	var guide = h.command_panel
 	var prev = get_button(h,"New Game")
@@ -195,6 +230,7 @@ func run():
 	expect(map_seed!=initial and map_seed>=0 and map_seed<=999999,"Start rolls a concrete map seed")
 	expect(not m.paused and m.speed==1.5 and not h.backdrop.visible and h.prompt.visible,"Default speed and first order")
 	await sight_map()
+	await diplomacy_desk()
 	await field_guide()
 	var gate=await pick_gate()
 	# A HUD timer tick used to hide the parent, losing the release event.

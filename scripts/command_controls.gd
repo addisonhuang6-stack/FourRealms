@@ -91,7 +91,7 @@ func page(id: String) -> void:
 func own_units() -> Array[Dictionary]:
 	var result: Array[Dictionary]=[]
 	for a in host.game.actors:
-		if a.owner==0 and a.hp>0 and a.aboard==0: result.append(a)
+		if a.owner==0 and a.hp>0 and a.aboard==0 and a.proto!="trade-cart": result.append(a)
 	return result
 
 func select_ids(ids: Array, center_view:=false) -> void:
@@ -100,7 +100,7 @@ func select_ids(ids: Array, center_view:=false) -> void:
 	var labor:=false
 	for id in ids:
 		var a: Dictionary=host.entity(id)
-		if a.get("kind")!="actor" or a.owner!=0 or a.hp<=0 or a.aboard!=0: continue
+		if a.get("kind")!="actor" or a.owner!=0 or a.hp<=0 or a.aboard!=0 or a.proto=="trade-cart": continue
 		if selected.is_empty(): labor=a.proto=="peasant"
 		if labor!=(a.proto=="peasant") or id in selected: continue
 		selected.append(id)

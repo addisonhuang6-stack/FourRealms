@@ -365,6 +365,7 @@ func _structure_key(proto: String, style: String, tier := 2, facing := -1) -> St
 	return style + "-" + proto
 
 func _unit_key(proto: String) -> String:
+	if proto=="trade-cart": proto="peasant"
 	proto = Catalog.ELITE_ART.get(proto, proto)
 	return str(NAVY_FILE.get(proto, COMMON_FILE.get(proto, proto))).replace("/", "-")
 
@@ -457,7 +458,7 @@ func _sync(simulation_step: bool = false) -> void:
 		selected_units.erase(int(id))
 		if selected_id == int(id):
 			selected_id = selected_units.front() if not selected_units.is_empty() else -1
-		if not holder.visible:
+		if not holder.visible or holder.proto=="trade-cart":
 			holder.queue_free()
 			continue
 		holder.dying = true
@@ -700,7 +701,7 @@ func select_at(screen: Vector2) -> void:
 	selected_units.clear()
 	selected_id = _entity_at(screen)
 	var item := entity(selected_id)
-	if item.get("kind") == "actor" and item.get("owner") == 0 and view_seat == 0:
+	if item.get("kind") == "actor" and item.get("owner") == 0 and view_seat == 0 and item.proto!="trade-cart":
 		selected_units.append(selected_id)
 	_refresh_selection()
 
@@ -758,7 +759,7 @@ func _finish_selection(end: Vector2, additive: bool) -> void:
 			return
 		var id := _entity_at(end)
 		var item := entity(id)
-		if item.get("kind") == "actor" and item.get("owner") == 0 and view_seat == 0:
+		if item.get("kind") == "actor" and item.get("owner") == 0 and view_seat == 0 and item.proto!="trade-cart":
 			if not selected_units.is_empty() and workers_selected() != (item.proto == "peasant"):
 				selected_units.clear()
 			if id in selected_units: selected_units.erase(id)
@@ -770,7 +771,7 @@ func _finish_selection(end: Vector2, additive: bool) -> void:
 		var troops: Array[int] = []
 		for id in bodies:
 			var holder: BattleSprite = bodies[id]
-			if view_seat != 0 or not holder.visible or not holder.actor or holder.seat != 0: continue
+			if view_seat != 0 or not holder.visible or not holder.actor or holder.seat != 0 or holder.proto=="trade-cart": continue
 			if not area.has_point(world_to_screen(holder.pick_rect().get_center())): continue
 			if holder.proto == "peasant": workers.append(id)
 			else: troops.append(id)

@@ -9,6 +9,7 @@ const UNKNOWN := Color("101a28")
 const ENEMY := Color("ff6785")
 const LOCAL := 40
 var hud
+var envoy:=preload("res://scripts/diplomacy_panel.gd").new()
 var plate := PanelContainer.new()
 var chart := Control.new()
 var world_button: Button
@@ -95,10 +96,12 @@ func setup(ui) -> void:
 	rail.add_child(readout)
 	rail.add_child(hud.label("Left click     Jump to location\nRight click   Zoom in or out",15,hud.MUTED))
 	rail.add_child(hud.button("Close     Shift + M  /  Esc",close))
+	body.add_child(envoy)
+	envoy.setup(self)
 	resized.connect(_fit)
 
 func _fit() -> void:
-	var side:=clampf(minf(size.y-110,size.x-430),530,736)
+	var side:=clampf(minf(size.y-110,size.x-(780 if envoy.visible else 430)),530,736)
 	chart.custom_minimum_size=Vector2.ONE*side
 	chart.queue_redraw()
 
@@ -117,6 +120,8 @@ func open() -> void:
 	_fit()
 	if host.game.traitor==0: _world()
 	else: _home()
+	envoy.open()
+	_fit()
 
 func close() -> void:
 	if not visible: return
@@ -197,6 +202,9 @@ func _chart_input(event: InputEvent) -> void:
 	chart.queue_redraw()
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_LEFT:
+			if envoy.pick(hover):
+				chart.accept_event()
+				return
 			hud.host.focus_cell(point)
 			close()
 		elif event.button_index==MOUSE_BUTTON_RIGHT:
@@ -222,6 +230,10 @@ func _draw_chart() -> void:
 		chart.draw_set_transform(Vector2.ZERO)
 	var host=hud.host
 	var g=host.game
+	for tower in g.D.shared_towers(g,0):
+		var center:=offset+(Vector2(tower.x,tower.y)+Vector2.ONE*.5)*factor
+		var radius: float=10+g.height_at(tower.x,tower.y)*C.SIGHT_PER_LEVEL
+		chart.draw_arc(center,radius*factor.x,0,TAU,64,Color("d7a3ff"),2.4,true)
 	for b in g.structures:
 		if b.hp<=0 or not bounds.has_point(Vector2i(b.x,b.y)): continue
 		if b.owner!=0 and not g.sees(b.x,b.y): continue
@@ -242,6 +254,20 @@ func _draw_chart() -> void:
 		var radius:=4.7 if local else 2.7
 		chart.draw_circle(p,radius+1.2,Color("0b1421"))
 		chart.draw_circle(p,radius,ENEMY if a.owner<0 else Mini.SEATS[a.owner])
+		if a.proto=="trade-cart":
+			chart.draw_rect(Rect2(p-Vector2.ONE*6,Vector2.ONE*12),hud.GOLD,false,2)
+	if envoy.visible:
+		if envoy.tower_point.x>=0:
+			var at:=offset+(Vector2(envoy.tower_point)+Vector2.ONE*.5)*factor
+			chart.draw_arc(at,11,0,TAU,36,Color("d7a3ff"),2.5,true)
+		if envoy.marker.x>=0:
+			var at:=offset+(Vector2(envoy.marker)+Vector2.ONE*.5)*factor
+			chart.draw_arc(at,11,0,TAU,36,hud.GOLD,2.5,true)
+			chart.draw_circle(at,2.5,hud.GOLD)
+		if envoy.tab==2:
+			for road in g.diplomacy.summit.get("passes",[]):
+				var at:=offset+(Vector2(road.point)+Vector2.ONE*.5)*factor
+				chart.draw_arc(at,10,0,TAU,36,hud.GOLD,2.5,true)
 	if not local:
 		var center:=(Vector2.ONE*(C.CENTER+.5))*factor
 		chart.draw_arc(center,12*factor.x,0,TAU,56,Color("d89c71"),1.5,true)
