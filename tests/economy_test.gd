@@ -26,6 +26,8 @@ func food_after_minute(g: RefCounted) -> int:
 
 func _initialize() -> void:
 	var g = fresh()
+	# Isolate both minute-long measurements from deaths and combat loot.
+	g.next_wave_tick = 2*Rules.UPKEEP_EVERY+1
 
 	# --- three resources, starting stocks ---
 	expect(g.food[0] == 150, "Every kingdom starts with 150 food")

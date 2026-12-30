@@ -75,7 +75,8 @@ func page(id: String) -> void:
 		message("Ships are available in siege matches.",true)
 		return
 	leave_mode()
-	var repeat_page: bool=last_page==id and host.hud.current_tab==id
+	var repeat_page: bool=last_page==id and host.hud.current_tab==id and host.hud.orders_scroll.visible
+	if not host.hud.orders_scroll.visible: host.hud.toggle_drawer(host.hud.orders_scroll)
 	last_page=id
 	if host.hud.current_tab!=id: host.hud.show_tab(id)
 	if repeat_page and id in ["civil","military"]:

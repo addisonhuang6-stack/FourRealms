@@ -23,7 +23,7 @@ func paint_cells(cells: Array) -> void:
 func setup(owner_node: Node2D) -> void:
 	host = owner_node
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	custom_minimum_size = Vector2(212,212)
+	custom_minimum_size = Vector2(176,176)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	tooltip_text = "Click the minimap to move the camera. Bright magenta is the Hell army. Bright dots are the kingdoms."
 	fog_serial = -1
@@ -54,6 +54,11 @@ func _draw() -> void:
 			continue
 		var p = Vector2(float(gate["x"])+0.5,float(gate["y"])+0.5)*factor
 		draw_circle(p,3.0,Color("ef9277") if float(gate["hp"])>0 else Color("b6d99d"))
+	for site in host.game.structures:
+		if site.hp <= 0 or site.owner < 0 or site.proto == "keep": continue
+		if site.owner != 0 and not host.game.sees(site.x,site.y): continue
+		var at := Vector2(site.x+0.5,site.y+0.5)*factor
+		draw_rect(Rect2(at-Vector2.ONE,Vector2.ONE*2),SEATS[site.owner].darkened(.25))
 	for actor in host.game.actors:
 		if int(actor["aboard"]) != 0: continue
 		var owner = int(actor["owner"])

@@ -13,14 +13,17 @@ const SIGHT_PER_LEVEL := 0.45
 const GRACE := 90
 const WAVE_COUNT := 25
 const OPENING_DELAY := 30
-const WAVE_DELAYS := [24, 31, 38]  # Indexed by the upcoming formation's threat tier.
+# Recovery after the last formation meets its casualty threshold.
+const WAVE_DELAYS := [5, 8, 11]
+const MIN_CLEAR := 80
+const DEFAULT_CLEAR := 90
+const MAX_CLEAR := 100
 const COMMAND_WAVE := 21
 const VOLLEY_RELOAD := 45
 const VOLLEY_RANGE := 10
 const VOLLEY_DURATION := 20
 const VOLLEY_DAMAGE := 12
 const VOLLEY_TARGETS := 5
-const SCOUT_GOLD := 10
 const TRUST_LOSS := 35
 const TRUST_GAIN := 10
 const TRUST_MIN := 50
@@ -134,6 +137,9 @@ const MILITARY: Array[String] = ["wall", "corner", "gate", "tower", "range", "ba
 
 # The first finished copy grants permanent knowledge. Recruitment still
 # requires a working producer. Branches are independent of the main sequence.
+# Tier 2 already grants Masonry to every building. Apply it only once.
+const RAMPART_BONUS := [1.0, 1.10, 1.10, 1.20, 1.35]
+const RAMPART_NAMES := ["Palisade", "Timber rampart", "Stone rampart", "Bastion", "Covered gallery"]
 const TECH_PATH := ["barracks", "smith", "store", "siege"]
 const TECH_BRANCHES := ["range", "stable", "market"]
 const BUILDING_TECH := {

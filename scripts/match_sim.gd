@@ -75,7 +75,9 @@ var survival := false
 const WavePlan = preload("res://scripts/wave_plan.gd")
 var wave_plans: Array[Dictionary] = []
 var reported_size := -1
-var report_verified := false
+var clear_percent := Catalog.DEFAULT_CLEAR
+var wave_start_count := 0
+var active_dispatch := {}
 var dispatch_trust := 100
 var army_target := -1
 var volley_ready: Array[int] = [0, 0, 0, 0]
@@ -326,8 +328,6 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 		return ""
 	if kind == "volley":
 		return _call_volley(seat)
-	if kind == "scout":
-		return _scout(seat)
 	if kind == "traitor":
 		return _traitor(seat, payload)
 	return "Unknown order"
@@ -713,64 +713,88 @@ func _ai_seat(seat: int) -> void:
 		_train(seat, "militia")
 
 func _ai_defend(seat: int) -> void:
+	# Respond to the closest column once per wave. Leave normal targeting and
+	# path following in charge between orders, including while reinforcements form.
+	var home := Vector2(Catalog.CORNERS[seat])
+	var intercept := Vector2.ZERO
+	# A trusted small dispatch keeps the reserves close to home.
+	# The garrison still responds when enemies reach the wall.
+	var hesitant: bool = seat != traitor and active_dispatch.get("trusted",false) and active_dispatch.get("public_size",-1) == 0
+	var nearest := INF if seat == traitor else (10.0 if hesitant else 16.0)
+	var reserves := []
 	for actor in actors:
-		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor):
-			continue
-		if str(actor["stance"]) == "siege":
-			actor["stance"] = "defend"
-			actor.erase("tactical_path")
-			actor.erase("tactical_target")
-	if _count_actors(seat, "peasant") == 0 and food[seat] >= Catalog.PEASANT_FOOD:
-		if _train(seat, "peasant") == "":
-			return
-	var plan: Array[String] = []
-	if not _has_building(seat, "farm"):
-		plan.append("farm")
-	if not _has_building(seat, "house"):
-		plan.append("house")
-	if not _has_building(seat, "barracks"):
-		plan.append("barracks")
-	if _count_proto(seat, "tower") < 2:
-		plan.append("tower")
-	if not _has_building(seat, "range"):
-		plan.append("range")
-	if _count_proto(seat, "farm") < 2:
-		plan.append("farm")
-	if not _has_building(seat, "gold"):
-		plan.append("gold")
-	if _count_proto(seat, "farm") < 3:
-		plan.append("farm")
-	var next := next_tech(seat)
-	if next in ["smith","store"] and not _has_building(seat,next):
-		plan.append(next)
-	var goal := _defense_goal(seat)
-	var thin := _soldier_count(seat) < goal
-	var fed := food[seat] >= food_upkeep_total(seat) + Catalog.FOOD_SOLDIER
-	if thin and fed and gold[seat] >= upkeep_total(seat) + 15 and _ai_train_defender(seat):
-		return
-	var built := 0
-	for structure in structures:
-		if structure.owner==seat and structure.proto!="keep" and not structure.get("granted",false) and structure.hp>0:
-			built += 1
-	if built < 10:
-		for proto in plan:
-			var cell := _ai_spot(seat, proto)
-			if cell.x < 0:
-				continue
-			if _build(seat, proto, cell.x, cell.y) == "":
-				return
-	if fed and (thin or goal > 4):
-		_ai_train_defender(seat)
+		if actor.hp <= 0: continue
+		if actor.owner < 0 and actor.lane == seat:
+			var delta := Vector2(actor.x,actor.y) - home
+			if delta.length() < nearest:
+				nearest = delta.length()
+				intercept = delta.normalized()
+		elif actor.owner == seat and not _is_worker(actor):
+			actor["alert"] = true
+			if actor.stance == "siege":
+				actor.stance = "defend"
+				actor.erase("tactical_path")
+				actor.erase("tactical_target")
+			if actor.get("defense_wave",0) != wave: reserves.append(actor)
+	if not reserves.is_empty() and intercept != Vector2.ZERO:
+		var ids := []
+		for recruit in reserves:
+			ids.append(recruit.id)
+			recruit["defense_wave"] = wave
+		_order_tactical(seat,{"ids":ids,"cell":Vector2i((home+intercept*4.0).round()),"mode":"advance"})
 
-func _ai_train_defender(seat: int) -> bool:
-	if pop_used(seat) + 1 > pop_cap(seat):
-		return false
-	var archer := Catalog.resolve_unit(kingdoms[seat], "archer")
-	if _has_building(seat, "range") and _count_actors(seat, archer) < 2:
-		return _train(seat, "archer") == ""
-	if _has_building(seat, "barracks"):
-		return _train(seat, "spear") == ""
-	return _train(seat, "militia") == ""
+	var workers := _count_actors(seat,"peasant")
+	if workers == 0 and _train(seat,"peasant") == "": return
+	var defenders := _soldier_count(seat)
+	var goal := _defense_goal(seat)
+	var building := false
+	var repair := {}
+	var priority := -1.0
+	for site in structures:
+		if site.owner != seat or site.hp <= 0: continue
+		if not site.built:
+			building = true
+			continue
+		if site.get("paid_repair",false) or site.hp >= site.max_hp: continue
+		var score := 1.0 - float(site.hp)/float(site.max_hp)
+		if site.proto == "keep": score += 3.0
+		elif site.proto in ["gate","tower"]: score += 1.0
+		if score > priority:
+			repair = site
+			priority = score
+	if not repair.is_empty() and (gold[seat] >= 55 or repair.proto == "keep"):
+		Orders.repair(self,seat,repair.id)
+
+	var room := pop_cap(seat)-pop_used(seat)
+	var bows := _count_actors(seat,Catalog.resolve_unit(kingdoms[seat],"archer"))
+	if room > 0 and (bows < 2 or defenders < 5) and _ai_train_defender(seat,bows,defenders): return
+	var plan: Array[String] = []
+	if room < 2 and defenders < goal: plan.append("house")
+	if not _has_building(seat,"gold"): plan.append("gold")
+	if _count_proto(seat,"farm") < (2 if defenders >= 7 else 1): plan.append("farm")
+	if not _has_building(seat,"barracks"): plan.append("barracks")
+	if _count_proto(seat,"tower") < 2: plan.append("tower")
+	if not _has_building(seat,"range"): plan.append("range")
+	var next := next_tech(seat)
+	if next in ["smith","store"] and not _has_building(seat,next): plan.append(next)
+	if not _has_building(seat,"silver"): plan.append("silver")
+	if defenders >= 11 and _count_proto(seat,"farm") < 3: plan.append("farm")
+	if not building:
+		for proto in plan:
+			var cell := _ai_spot(seat,proto)
+			if cell.x >= 0 and _build(seat,proto,cell.x,cell.y) == "": return
+	if workers < 3 and room >= 2 and _train(seat,"peasant") == "": return
+	if room > 0 and defenders < goal and food[seat] >= food_upkeep_total(seat)+Catalog.FOOD_SOLDIER:
+		_ai_train_defender(seat,bows,defenders)
+
+func _ai_train_defender(seat: int, bows: int, defenders: int) -> bool:
+	if wave >= 4 and _count_actors(seat,"warden") < 2 and _train(seat,"warden") == "": return true
+	if bows < 2 or bows*2 <= defenders:
+		# Save up for bows rather than spending every last coin on militia.
+		if _train(seat,"archer") == "": return true
+		if defenders >= 4: return false
+	if _train(seat,"spear") == "": return true
+	return defenders < 5 and _train(seat,"militia") == ""
 
 func _knows(seat: int, id: String) -> bool:
 	if seat < 0 or seat > 3 or studied.is_empty():
@@ -795,6 +819,14 @@ func _grant_tech(seat: int, id: String) -> void:
 				site.max_hp *= 1.2
 				site.hp *= 1.2
 
+func _upgrade_ramparts(seat: int, previous: int, tier: int) -> void:
+	var factor: float = Catalog.RAMPART_BONUS[tier] / Catalog.RAMPART_BONUS[previous]
+	if is_equal_approx(factor,1.0): return
+	for site in structures:
+		if site.owner == seat and site.hp > 0 and site.proto in Strategy.PARAPETS:
+			site.max_hp *= factor
+			site.hp *= factor
+
 func _unlock_building(site: Dictionary, restoring := false) -> void:
 	var seat: int = site.owner
 	var proto: String = site.proto
@@ -807,6 +839,7 @@ func _unlock_building(site: Dictionary, restoring := false) -> void:
 		for i in range(tech_tier[seat],tier):
 			for id in Catalog.BUILDING_TECH[Catalog.TECH_PATH[i]].grants:
 				_grant_tech(seat,id)
+		if not restoring: _upgrade_ramparts(seat,tech_tier[seat],tier)
 		tech_tier[seat] = tier
 	else:
 		for id in Catalog.BUILDING_TECH[proto].grants:
@@ -1577,51 +1610,43 @@ func trusts_dispatch() -> bool:
 	return dispatch_trust >= Catalog.TRUST_MIN
 
 func _settle_report() -> void:
-	# Settle once, at verification or at departure. Silence passes on the true count.
+	# Settle once at departure. Silence passes on the true estimate.
 	var forged := reported_size >= 0 and reported_size != int(wave_plans[wave]["size"])
 	var before := dispatch_trust
 	dispatch_trust = clampi(before + (-Catalog.TRUST_LOSS if forged else Catalog.TRUST_GAIN), 0, 100)
 	if before >= Catalog.TRUST_MIN and not trusts_dispatch():
-		say("Trust lost. Kingdoms ignore unverified estimates below %d." % Catalog.TRUST_MIN)
+		say("Trust lost. Kingdoms ignore estimates below %d." % Catalog.TRUST_MIN)
 	elif before < Catalog.TRUST_MIN and trusts_dispatch():
 		say("Military reports are trusted again.")
 
+# Only the traitor can preview an undeployed roster. Defenders receive
+# the public size once, at launch, even if the report was forged.
 func wave_report(viewer: int) -> Dictionary:
-	if not survival or wave >= Catalog.WAVE_COUNT:
-		return {}
-	var plan: Dictionary = wave_plans[wave]
-	var real := int(plan["size"])
-	var public_size := real if reported_size < 0 else reported_size
-	var informed := viewer == traitor or report_verified
-	# Keep the real deadline private. A forged estimate counts down from the
-	# previous departure, even when the traitor sends it partway through a wave.
-	var remaining := maxi(0, next_wave_tick - tick)
-	var forecast := remaining
-	if wave > 0 and public_size != real:
-		forecast = maxi(0, remaining + Catalog.WAVE_DELAYS[public_size] - int(plan.delay))
-	return {
-		"bearing": (Army.bearing(seed_value,wave+1,viewer,viewer) if wave+1 < Catalog.COMMAND_WAVE else "Multiple") if informed else "",
-		"number": wave + 1, "theme": plan["theme"], "debut": plan["debut"], "tip": plan["tip"],
-		"public_size": public_size, "verified": report_verified,
-		"eta": remaining if informed else forecast, "public_eta": forecast,
-		"count": int(plan["total"]) if informed else -1,
-		"actual_size": real if informed else -1,
-	}
+	if not survival or wave >= Catalog.WAVE_COUNT or viewer != traitor: return {}
+	var plan := wave_plans[wave]
+	return {"number":wave+1,"actual_size":plan.size,"count":plan.total,"debut":plan.debut}
 
-func _scout(seat: int) -> String:
-	if not survival or seat == traitor or exiled[seat] or wave >= Catalog.WAVE_COUNT:
-		return "No report to investigate"
-	if report_verified:
-		return "The scouts already checked this report"
-	if gold[seat] < Catalog.SCOUT_GOLD:
-		return "Not enough gold to scout"
-	gold[seat] -= Catalog.SCOUT_GOLD
-	_settle_report()
-	report_verified = true
-	var report := wave_report(seat)
-	var verdict := "Confirmed" if report["public_size"] == report["actual_size"] else "False report"
-	say("%s! Wave %d · %d enemies · departs in %ds." % [verdict, wave + 1, report.count, report.eta])
-	return ""
+func wave_alive() -> int:
+	var count := 0
+	for actor in actors:
+		if actor.owner < 0 and actor.hp > 0 and actor.get("origin_wave",-1) == wave:
+			count += 1
+	return count
+
+func wave_cleared() -> int:
+	if wave_start_count <= 0: return 0
+	return clampi(wave_start_count-wave_alive(),0,wave_start_count)
+
+func can_set_clearance(seat: int) -> bool:
+	return survival and seat == traitor and winner.is_empty() and not fallen[seat] \
+		and not exiled[seat] and not revealed and wave < Catalog.WAVE_COUNT \
+		and (wave == 0 or next_wave_tick < 0)
+
+func _start_recovery() -> void:
+	if wave == 0 or wave >= Catalog.WAVE_COUNT or next_wave_tick >= 0: return
+	# Exact cross multiplication means 80% of 28 requires 23 deaths.
+	if wave_cleared()*100 >= wave_start_count*clear_percent:
+		next_wave_tick = tick + int(wave_plans[wave].delay)
 
 func can_command(seat: int) -> bool:
 	return survival and seat == traitor and not revealed and not exiled[seat] and not fallen[seat] \
@@ -1629,8 +1654,15 @@ func can_command(seat: int) -> bool:
 
 func _survival_pact(seat: int, payload: Dictionary) -> String:
 	match str(payload.get("action", "")):
+		"clearance":
+			if not can_set_clearance(seat): return "The countdown has already started."
+			var percent := int(payload.get("percent",-1))
+			if percent < Catalog.MIN_CLEAR or percent > Catalog.MAX_CLEAR: return "Choose 80 to 100 percent."
+			clear_percent = percent
+			_start_recovery()
+			return ""
 		"report":
-			if wave >= Catalog.WAVE_COUNT or report_verified or reported_size >= 0:
+			if wave >= Catalog.WAVE_COUNT or reported_size >= 0:
 				return "This dispatch is closed"
 			var size := int(payload.get("size", -1))
 			if size < 0 or size >= Catalog.REPORT_SIZES.size():
@@ -1650,9 +1682,11 @@ func _survival_pact(seat: int, payload: Dictionary) -> String:
 
 func _prepare_dispatch() -> void:
 	reported_size = -1
-	report_verified = false
 	if wave >= Catalog.WAVE_COUNT or human[traitor] or revealed or fallen[traitor] or exiled[traitor]:
 		return
+	# A computer traitor presses a weak defending garrison or stalls to rebuild.
+	if wave > 0:
+		clear_percent = 100 if _soldier_count(traitor) < 5 else (80 if _soldier_count(0) < 10 else 85)
 	# A mixture of true reports, bluffs and hidden attacks, stable across reloads.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value * 7919 + wave * 127
@@ -1661,11 +1695,14 @@ func _prepare_dispatch() -> void:
 		_traitor(traitor, {"action": "report", "size": 2 if real == 0 else 0})
 
 func _defense_goal(seat: int) -> int:
-	if wave >= Catalog.WAVE_COUNT: return 10
-	var report := wave_report(seat)
-	if report["count"] < 0 and not trusts_dispatch(): return 6
-	var size := int(report["actual_size"] if report["count"] >= 0 else report["public_size"])
-	return [4, 6, 9][size]
+	var size := 1
+	if not active_dispatch.is_empty():
+		if seat == traitor:
+			size = wave_plans[wave-1].size
+		elif active_dispatch.trusted:
+			size = active_dispatch.public_size
+	var goal := mini(19,6 + int(wave/2) + size*2)
+	return 21 if army_target==seat and size>0 else goal
 
 func _direct_army(target: int) -> void:
 	army_target = target
@@ -1680,16 +1717,19 @@ func _redirect_invader(actor: Dictionary, target: int) -> void:
 	Army.retarget(self,actor,target)
 
 func _spawn_survival_wave() -> void:
-	if wave >= Catalog.WAVE_COUNT or tick < next_wave_tick or fallen[0]:
-		return
+	if wave >= Catalog.WAVE_COUNT or fallen[0] or winner!="": return
+	_start_recovery()
+	if next_wave_tick < 0 or tick < next_wave_tick: return
 	var plan: Dictionary = wave_plans[wave]
-	if not report_verified: _settle_report()
+	var estimate: int = plan.size if reported_size < 0 else reported_size
+	active_dispatch = {"number":wave+1, "public_size":estimate, "trusted":trusts_dispatch(),
+		"theme":plan.theme, "debut":plan.debut, "tip":plan.tip}
+	_settle_report()
 	wave += 1
+	wave_start_count = plan.total
+	next_wave_tick = -1
 	Strategy.wave_start(self)
-	if wave < Catalog.WAVE_COUNT:
-		next_wave_tick = tick + int(wave_plans[wave].delay)
-	var correction := " · report was false" if reported_size >= 0 and reported_size != int(plan["size"]) else ""
-	say("Wave %d · %s · %d invaders%s" % [wave, plan["theme"], plan["total"], correction])
+	say("Wave %d departed." % wave)
 	if wave == Catalog.COMMAND_WAVE and not human[traitor] and can_command(traitor):
 		_traitor(traitor, {"action": "command", "lane": 0})
 	for column in range(4):
@@ -1698,7 +1738,7 @@ func _spawn_survival_wave() -> void:
 	if army_target == 0:
 		say("Multiple enemy formations closing on your walls.")
 	elif army_target < 0:
-		say("%s approach · %d invaders" % [Army.bearing(seed_value,wave,0,0),plan.groups[0].size()])
+		say("%s approach" % Army.bearing(seed_value,wave,0,0))
 	if not str(plan["debut"]).is_empty():
 		say("New threat · %s. %s" % [Catalog.UNITS[plan["debut"]]["name"], plan["tip"]])
 	if wave == Catalog.WAVE_COUNT:
@@ -1867,8 +1907,9 @@ func _cleanup() -> void:
 	for actor in actors:
 		if float(actor["hp"]) <= 0.0:
 			continue
-		if survival and int(actor["owner"]) < 0 and fallen[int(actor["lane"])]:
-			continue
+		if survival and actor.owner < 0 and fallen[actor.lane] and not fallen[0]:
+			# A fallen keep redirects living enemies. It is not a wave kill.
+			Army.retarget(self,actor,0)
 		alive.append(actor)
 	actors = alive
 	if survival and wave == Catalog.WAVE_COUNT and not last_stand:
@@ -1958,6 +1999,7 @@ func _structure_down(structure: Dictionary) -> void:
 			if survival:
 				army_target = -1
 				reported_size = -1
+				clear_percent = Catalog.DEFAULT_CLEAR
 			_reveal("The traitor's keep has fallen, and the traitor is revealed")
 	if str(structure["proto"]) == "hell_gate":
 		say("The Hell gate facing %s is open" % Catalog.SEAT_NAME[int(structure["lane"])])
@@ -2486,7 +2528,9 @@ func _spawn_actor(owner: int, proto: String, x: float, y: float, lane: int) -> v
 	})
 
 func _add_structure(owner: int, proto: String, x: int, y: int, hp: float, style: String, lane: int) -> Dictionary:
-	if survival and owner == 0 and campaign.ranks[1] >= 2 and proto in Strategy.PARAPETS: hp *= 1.4
+	if owner >= 0 and proto in Strategy.PARAPETS:
+		hp *= Catalog.RAMPART_BONUS[tech_tier[owner]]
+		if survival and owner == 0 and campaign.ranks[1] >= 2: hp *= 1.4
 	var structure := {
 		"kind": "structure", "id": _fresh_id(), "owner": owner, "proto": proto,
 		"x": x, "y": y, "footprint": footprint(proto, Vector2i(x,y)), "hp": hp, "max_hp": hp, "style": style, "lane": lane, "cooldown": 0, "built": true,
@@ -3423,6 +3467,16 @@ func explored(x: int, y: int) -> bool:
 func update_fog() -> void:
 	if fog_visible.size() != Catalog.SIZE * Catalog.SIZE:
 		_reset_fog()
+	# Only seat zero owns this local fog buffer. Changing role starts a new
+	# match with fresh buffers. The traitor has live sight from tick zero.
+	if traitor == 0:
+		if fog_previous_serial < 0:
+			fog_state.fill(2)
+			fog_visible.fill(1)
+			fog_explored.fill(1)
+			fog_previous_serial = fog_serial
+			fog_serial += 1
+		return
 	# Moving within a tile doesn't change sight. Collect the strongest source on
 	# each tile first, and only revisit the union of the old and new lit cells.
 	var sources := {}
@@ -3431,7 +3485,7 @@ func update_fog() -> void:
 		var cell := Vector2i(building.x, building.y)
 		var radius := 10.0 if building.proto in ["keep","district"] else (10.0 if building.proto == "tower" else 4.5)
 		sources[cell] = maxf(radius, sources.get(cell, 0.0))
-	var share_sight := can_command(0) or last_stand
+	var share_sight := last_stand
 	for actor in actors:
 		if actor.hp <= 0 or actor.aboard != 0: continue
 		if actor.owner != 0 and not (share_sight and actor.owner < 0): continue
@@ -3495,7 +3549,7 @@ func _paint_sight(cx: int, cy: int, radius: float) -> void:
 				fog_visible[index] = 1
 
 func remembered(structure_id: int) -> bool:
-	return fog_seen.has(structure_id)
+	return traitor == 0 or fog_seen.has(structure_id)
 
 func _complete_site(site: Dictionary) -> void:
 	site.built = true
@@ -3561,21 +3615,25 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":12, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","report_verified","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
+	var result := {"version":14, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","clear_percent","wave_start_count","active_dispatch","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 
 func restore(data: Dictionary) -> void:
-	setup(int(data["seed"]), data["kingdoms"], int(data["traitor"]), bool(data.get("survival", false)))
+	var role := int(data["traitor"])
+	if data.get("survival",false) and int(data.get("version",1)) < 4 and role == 0: role = 1
+	setup(int(data["seed"]), data["kingdoms"], role, bool(data.get("survival", false)))
 	for key in data:
-		if key not in ["version","seed","kingdoms","traitor","survival","study_id","study_left"]: set(key,data[key])
+		if key not in ["version","seed","kingdoms","traitor","survival","study_id","study_left","report_verified"]: set(key,data[key])
 	if int(data.get("version",1)) < 12:
 		# Preserve paid research, including an order still on the old timer.
 		var pending: Array = data.get("study_id",[])
 		for seat in range(mini(pending.size(),4)):
 			if pending[seat] != "": _grant_tech(seat,pending[seat])
 		for site in structures: _unlock_building(site,true)
+	if int(data.get("version",1)) < 14:
+		for seat in range(4): _upgrade_ramparts(seat,0,tech_tier[seat])
 	if int(data.get("version",1))<10:
 		for actor in actors:
 			actor.cooldown=minf(actor.cooldown,attack_interval(actor.proto,actor.owner,actor.get("enraged",false)))
@@ -3603,11 +3661,19 @@ func restore(data: Dictionary) -> void:
 		fog_explored = known
 		fog_state = known.duplicate()
 	update_fog()
+	if survival and int(data.get("version",1)) < 13 and wave>0:
+		# Old rosters had different sizes. Require the remaining column to
+		# fight instead of trusting an obsolete departure deadline.
+		for actor in actors:
+			if actor.owner < 0: actor["origin_wave"] = wave
+		wave_start_count = wave_alive()
+		next_wave_tick = -1
+		clear_percent = Catalog.DEFAULT_CLEAR
+		active_dispatch = {}
+		_start_recovery()
 	if survival and int(data.get("version", 1)) < 4:
 		# Survival used to have only the defender role, even in random-seat saves.
-		if traitor == 0: traitor = 1
-		if wave < Catalog.WAVE_COUNT:
-			next_wave_tick = mini(next_wave_tick, maxi(tick + 1, (wave + 1) * Catalog.OPENING_DELAY)) if int(data.get("version", 1)) < 3 else mini(next_wave_tick, tick + Catalog.OPENING_DELAY)
+		if wave == 0: next_wave_tick = mini(next_wave_tick,tick + Catalog.OPENING_DELAY)
 		_prepare_dispatch()
 		if can_command(traitor) and not human[traitor]:
 			_direct_army(0)

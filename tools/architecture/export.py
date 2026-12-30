@@ -53,3 +53,6 @@ for key,dims in items.items():
 
 if "town" in ARGS[1:]:
     exec(Path(__file__).with_name("town.py").read_text())
+
+if "ramparts" in ARGS[1:]:
+    exec(Path(__file__).with_name("ramparts.py").read_text())

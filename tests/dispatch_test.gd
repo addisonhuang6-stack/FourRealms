@@ -14,6 +14,8 @@ func expect(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	test_rosters()
 	test_reports()
+	test_thresholds()
+	test_vision()
 	test_trust()
 	test_command()
 	test_counterplay()
@@ -21,11 +23,18 @@ func _initialize() -> void:
 	print("DISPATCH_TEST checks=", checks, " failed=", failed)
 	quit(1 if failed else 0)
 
+func clear_wave(g) -> void:
+	for a in g.actors:
+		if a.owner < 0: a.hp = 0.0
+	g._cleanup()
+	g._spawns()
+
 func test_rosters() -> void:
 	var game := Sim.new()
 	game.setup(3, SEATS, 0, true)
 	var seen := {}
 	for number in range(1, 26):
+		if number > 1: clear_wave(game)
 		var report := game.wave_report(0)
 		var before := game.remaining_invaders()
 		var plan: Dictionary = game.wave_plans[number-1]
@@ -33,7 +42,7 @@ func test_rosters() -> void:
 		expect(game.next_wave_tick - game.tick == delay, "Interval uses the upcoming threat for wave %d" % number)
 		game.tick = game.next_wave_tick
 		game._spawns()
-		expect(game.remaining_invaders() - before == report["count"], "Scout roster matches wave %d" % number)
+		expect(game.remaining_invaders() - before == report["count"], "Traitor roster matches wave %d" % number)
 		if Rules.DEBUTS.has(number):
 			var unit: String = Rules.DEBUTS[number]
 			expect(not seen.has(unit) and game._count_actors(-1, unit) > 0 and report["debut"] == unit, "First appearance of " + unit)
@@ -52,38 +61,21 @@ func test_reports() -> void:
 	expect(game.order(1, "traitor", {"action":"report", "size":0}) != "", "Defenders cannot forge")
 	expect(game.order(0, "traitor", {"action":"report", "size":5}) != "", "Reject invalid estimate")
 	expect(game.order(0, "traitor", {"action":"report", "size":0}) == "", "Pass a massive force off as a small one")
-	var public := game.wave_report(1)
-	expect(public["count"] == -1 and public["actual_size"] == -1 and public["public_size"] == 0, "Public report conceals true numbers")
-	expect(real.eta == 38 and public.eta == 24 and game.next_wave_tick == 638, "Only the public departure estimate changes")
-	expect(game._defense_goal(1) == 4, "AI trusts the forged report")
-	for seat in [1, 2]:
-		game._spawn_actor(seat, "militia", 12.0, 12.0, seat)
-	game._ai_defend(1)
-	expect(game._soldier_count(1) == 4, "A forged small force lets a rival prioritize construction")
+	expect(game.wave_report(1).is_empty() and game.active_dispatch.is_empty(),"No advance hint for defenders")
 	expect(game.order(0, "traitor", {"action":"report", "size":1}) != "", "One dispatch per wave")
 	var copy := Sim.new()
 	copy.restore(game.snapshot())
-	expect(copy.wave_report(1) == public, "Save preserves the false report")
-	copy.tick += 25
-	expect(copy.wave_report(1).eta == 0 and copy.wave_report(0).eta == 13, "An expired bluff does not launch the army")
+	expect(copy.reported_size == 0 and copy.wave_report(1).is_empty(), "Save preserves hidden forgery")
+	var purse: int = copy.gold[1]
+	expect(copy.order(1,"scout",{}) != "" and copy.gold[1] == purse,"Removed scouting cannot spend gold")
+	copy.tick = 637
 	copy._spawns()
-	expect(copy.wave == 20, "Forgery cannot alter the actual schedule")
-	copy.gold[1] = Rules.SCOUT_GOLD - 1
-	expect(copy.order(1, "scout", {}) != "" and not copy.report_verified, "Scouting requires gold")
-	copy.gold[1] = Rules.SCOUT_GOLD
-	expect(copy.order(1, "scout", {}) == "" and copy.gold[1] == 0, "Scout once at the advertised price")
-	expect(copy.order(2, "scout", {}) != "" and copy.wave_report(2)["count"] == real["count"], "All allies see one verified dispatch")
-	expect(copy.wave_report(1).eta == 13 and copy.wave_report(2).eta == 13, "Scouts correct the countdown for all defenders")
-	expect(copy._defense_goal(1) == 9, "AI prioritizes troops after correction")
-	copy._ai_defend(2)
-	expect(copy._soldier_count(2) == 5, "A rival with the same garrison trains after the warning")
-	game = Sim.new()
-	game.restore(copy.snapshot())
-	expect(game.report_verified, "Save preserves scouting")
-	game.tick = 638
-	game._spawns()
-	expect(game.remaining_invaders() == real["count"] and game.reported_size == -1 and not game.report_verified, "Forgery never changes spawn count, new dispatch resets")
-	expect(game.order(2,"scout",{}) == "" and game.order(0,"traitor",{"action":"report","size":0}) != "", "Verified reports cannot be overwritten")
+	expect(copy.wave == 20 and copy.dispatch_trust == 100, "Forgery cannot accelerate the timer or settle early")
+	copy.tick = 638
+	copy._spawns()
+	expect(copy.wave == 21 and copy.remaining_invaders() == real.count and copy.reported_size == -1,"The complete army deploys")
+	expect(copy.active_dispatch.public_size == 0 and not copy.active_dispatch.has("count"),"Only the forged estimate is published")
+	expect(copy._defense_goal(1) < copy._defense_goal(0),"Trusted estimates affect computer garrison goals")
 	var defense := Sim.new()
 	defense.setup(3, SEATS, 2, true)
 	var lies := 0
@@ -92,17 +84,77 @@ func test_reports() -> void:
 		defense._prepare_dispatch()
 		if defense.reported_size >= 0:
 			lies += 1
-			expect(defense.wave_report(0)["public_size"] != defense.wave_report(2)["actual_size"], "AI lie changes estimate")
+			expect(defense.reported_size != defense.wave_report(2)["actual_size"], "AI lie changes estimate")
 	expect(lies > 0 and lies < 25, "AI mixes true and false information")
 	var old := defense.snapshot()
 	old["version"] = 3
 	old["tick"] = 36
-	old["wave"] = 1
+	old["wave"] = 0
 	old["next_wave_tick"] = 72
 	old["traitor"] = 0
 	defense = Sim.new()
 	defense.restore(old)
 	expect(defense.next_wave_tick == 66 and defense.traitor != 0, "Preserve defender role and cap old countdown at 30s")
+
+func test_vision() -> void:
+	for survival in [true,false]:
+		var g := Sim.new()
+		g.setup(3,SEATS,0,survival)
+		expect(g.fog_state.count(2)==Rules.SIZE*Rules.SIZE and g.remembered(g._keep(2).id),"Traitor has all tiles and structures from the start")
+		g._spawn_actor(-1,"hell-bird",51.5,45.5,2)
+		g.update_fog()
+		var copy := Sim.new()
+		copy.restore(g.snapshot())
+		expect(copy.sees(51,45) and copy.explored(0,0) and copy.fog_state.count(2)==Rules.SIZE*Rules.SIZE,"Full visibility survives a save")
+		var guard := Sim.new()
+		guard.setup(3,SEATS,1,survival)
+		copy.restore(guard.snapshot())
+		expect(not copy.sees(51,45) and not copy.remembered(copy._keep(2).id),"No full vision when loading a defender into the same simulation")
+
+func test_thresholds() -> void:
+	for pct in [80,87,90,100]:
+		var g := Sim.new()
+		g.setup(3,SEATS,0,true)
+		expect(g.order(1,"traitor",{"action":"clearance","percent":80})!="","Only traitors set the threshold")
+		for invalid in [79,101]:
+			expect(g.order(0,"traitor",{"action":"clearance","percent":invalid})!="","Range check")
+		expect(g.order(0,"traitor",{"action":"clearance","percent":pct})=="","Set threshold %d" % pct)
+		g.tick = Rules.OPENING_DELAY
+		g._spawns()
+		var target := ceili(g.wave_start_count*pct/100.0)
+		var troops := g.actors.filter(func(a): return a.owner<0)
+		g._spawn_actor(-1,"hell-ember",25.5,25.5,1)
+		for i in range(target-1): troops[i].hp=0.0
+		g.tick += 80
+		g._spawns()
+		expect(g.wave==1 and g.next_wave_tick==-1 and g.wave_cleared()==target-1,"Below threshold never starts countdown")
+		var restored := Sim.new()
+		restored.restore(g.snapshot())
+		expect(restored.clear_percent==pct and restored.next_wave_tick==-1,"Waiting state saved")
+		for a in restored.actors:
+			if a.hp>0 and a.get("origin_wave")==1:
+				a.hp=0
+				break
+		restored._spawns()
+		var eta := restored.next_wave_tick
+		expect(eta==restored.tick+restored.wave_plans[1].delay,"Threshold reached, ignore reinforcements and use real strength")
+		expect(restored.order(0,"traitor",{"action":"clearance","percent":100})!="","Threshold locked during recovery")
+		var countdown := Sim.new()
+		countdown.restore(restored.snapshot())
+		countdown.tick=eta-1
+		countdown._spawns()
+		expect(countdown.wave==1 and countdown.next_wave_tick==eta,"Restore preserves a running countdown")
+		countdown.tick=eta
+		countdown._spawns()
+		expect(countdown.wave==2 and countdown.wave_cleared()==0 and countdown.remaining_invaders()>countdown.wave_alive(),"Leftovers don't change the next wave denominator")
+	var live := Sim.new()
+	live.setup(3,SEATS,0,true)
+	live.tick = Rules.OPENING_DELAY
+	live._spawns()
+	var enemies := live.actors.filter(func(a):return a.owner<0)
+	for i in range(23): enemies[i].hp=0
+	live._spawns()
+	expect(live.next_wave_tick<0 and live.order(0,"traitor",{"action":"clearance","percent":80})=="" and live.next_wave_tick>live.tick,"Lowering during battle starts recovery immediately")
 
 func test_command() -> void:
 	var game := Sim.new()
@@ -128,6 +180,7 @@ func test_command() -> void:
 	copy.restore(game.snapshot())
 	expect(copy.army_target == 2 and copy.actors.back().get("return_path") == walker.return_path, "Army orders and return paths survive a save")
 	for number in range(22, 26):
+		clear_wave(copy)
 		copy.tick = copy.next_wave_tick
 		copy._spawns()
 	expect(copy.actors.all(func(a): return a.owner >= 0 or a.lane == 2), "All invaders, reinforcements and boss share a target")
@@ -191,18 +244,17 @@ func test_trust() -> void:
 	for i in range(2):
 		var bluff := 2 if g.wave_report(0)["actual_size"] == 0 else 0
 		expect(g.order(0, "traitor", {"action":"report", "size":bluff}) == "", "Can bluff before wave %d" % (i + 1))
-		if i == 0:
-			g.order(1, "scout", {})
-			expect(g.dispatch_trust == 65, "Scout settles the first lie")
+		if i == 1: clear_wave(g)
 		g.tick = g.next_wave_tick
 		g._spawns()
 		expect(g.dispatch_trust == 100 - (i + 1) * Rules.TRUST_LOSS, "Each lie is settled exactly once")
-	expect(not g.trusts_dispatch() and g._defense_goal(1) == 6, "Below 50, an unverified report gets a neutral response")
+	expect(not g.trusts_dispatch(), "Two false reports lose trust")
 	var saved := g.snapshot()
 	var loaded := Sim.new()
 	loaded.restore(saved)
 	expect(loaded.dispatch_trust == 30, "Trust survives save and load")
 	for i in range(2):
+		clear_wave(g)
 		g.tick = g.next_wave_tick
 		g._spawns()
 	expect(g.dispatch_trust == 50 and g.trusts_dispatch(), "Two accurate reports restore trust")

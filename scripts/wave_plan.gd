@@ -1,5 +1,5 @@
 extends RefCounted
-## The same roster drives both scouting and spawning. Reports never edit it.
+## Build the real formation before the traitor chooses a public estimate.
 const Catalog = preload("res://scripts/catalog.gd")
 const TIPS := {
 	"hell-ember": "Cover the gates with overlapping fire.",
@@ -23,8 +23,8 @@ const THREAT := {
 }
 
 static func tier(strength: int) -> int:
-	if strength <= 24: return 0
-	if strength <= 36: return 1
+	if strength <= 35: return 0
+	if strength <= 52: return 1
 	return 2
 
 static func build(seed_value: int, number: int) -> Dictionary:
@@ -43,20 +43,25 @@ static func build(seed_value: int, number: int) -> Dictionary:
 		"Skirmishers": "hell-liar", "Heavy riders": "hell-knight",
 	}.get(theme, "hell-ember")
 	var debut: String = Catalog.DEBUTS.get(number, "")
-	var foot := 5 + floori((number - 1) / 6.0)
+	var foot := 7 + floori((number - 1) / 4.0)
 	if theme == "Ember swarm": foot += 1 + floori(number / 12.0)
 	if number >= Catalog.COMMAND_WAVE:
 		# Once four columns can converge, field a single champion with escorts.
-		foot = 8 if theme == "Ember swarm" and number != 21 else 6
+		foot = 13 if theme == "Ember swarm" and number != 21 else 11
 	if number == Catalog.WAVE_COUNT:
 		theme = "Last tide"
-		foot = 8
+		foot = 13
 		special = "hell-knight"
 	for lane in range(4):
 		for i in range(foot):
 			groups[lane].append("hell-ember")
 		if special != "hell-ember" and (number < Catalog.COMMAND_WAVE or lane == 0 or lane == 3):
 			groups[lane].append(special)
+		# Armoured units cover the lighter ranks once the kingdoms develop.
+		if number >= 13: groups[lane].append("hell-knight" if lane%2 == 0 else "hell-ram")
+		if number >= 17 and (number < Catalog.COMMAND_WAVE or lane%2 == 1): groups[lane].append("hell-pyre")
+		if number >= Catalog.COMMAND_WAVE:
+			groups[lane].append("hell-ram" if lane%2 == 0 else "hell-knight")
 		if not debut.is_empty() and number < Catalog.COMMAND_WAVE:
 			groups[lane].append(debut)
 	if not debut.is_empty() and number >= Catalog.COMMAND_WAVE:

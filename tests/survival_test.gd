@@ -24,7 +24,7 @@ func _initialize() -> void:
 		game.step()
 	expect(game.wave == 0 and game.remaining_invaders() == 0, "First wave follows the preparation countdown.")
 	game.step()
-	expect(game.wave == 1 and game.remaining_invaders() == 20, "First wave attacks each standing kingdom.")
+	expect(game.wave == 1 and game.remaining_invaders() == 28, "First wave attacks each standing kingdom.")
 	var first: Dictionary = game.actors.back()
 	var start := Vector2(float(first["x"]), float(first["y"]))
 	for i in range(8):
@@ -40,13 +40,14 @@ func _initialize() -> void:
 		for actor in game.actors:
 			if int(actor["owner"]) < 0:
 				actor["hp"] = 0.0
+		game._spawns()
 		game.tick = game.next_wave_tick - 1
 		game.step()
 		expect(game.wave == number and game.winner.is_empty(), "Wave %d starts before any victory." % number)
 	expect(game._count_actors(-1, "hell-tidelord") == 1, "The final wave includes the Tidelord.")
-	var planned := 0
+	var planned := 8
 	for plan in game.wave_plans: planned += int(plan.delay)
-	expect(game.tick == planned and game.tick <= Rules.SURVIVAL_LIMIT - 240, "Wave 25 keeps at least four minutes for the final pursuit.")
+	expect(game.tick == planned and game.tick <= Rules.SURVIVAL_LIMIT - 240, "Without combat time, countdowns leave room for battle.")
 	var timed_out := Sim.new()
 	timed_out.restore(game.snapshot())
 	timed_out.tick = Rules.SURVIVAL_LIMIT - 2
@@ -59,7 +60,7 @@ func _initialize() -> void:
 	legacy_data["next_wave_tick"] = 90
 	var migrated := Sim.new()
 	migrated.restore(legacy_data)
-	expect(migrated.next_wave_tick == 2 * Rules.OPENING_DELAY, "Legacy saves use the new wave schedule.")
+	expect(migrated.next_wave_tick == -1 and migrated.wave_start_count == migrated.wave_alive(), "Legacy saves use the new wave schedule.")
 	game.tick += Rules.WAVE_DELAYS.max()
 	game._spawns()
 	expect(game.wave == Rules.WAVE_COUNT, "No wave is scheduled after the finale.")
@@ -85,6 +86,11 @@ func _initialize() -> void:
 		ally._ai_seat(1)
 	expect(ally._has_building(1, "farm"), "A survival ally grows food.")
 	expect(not ally._has_building(1, "siege") and ally._count_actors(1, "sapper") == 0, "A survival ally does not prepare a Hell assault.")
+	expect(ally._count_actors(1,"archer")>=2 and ally._has_building(1,"gold"),"AI trains archers and builds income before its army stalls")
+	var fort := ally._keep(1)
+	fort.hp -= 100
+	ally._ai_seat(1)
+	expect(fort.get("paid_repair",false),"AI pays to repair a damaged keep")
 	var still_marching := false
 	for actor in ally.actors:
 		if int(actor["owner"]) == 1 and str(actor["proto"]) != "peasant" and str(actor["stance"]) == "siege":
@@ -101,7 +107,7 @@ func _initialize() -> void:
 	for actor in spilled.actors:
 		if int(actor["owner"]) < 0 and float(actor["hp"]) > 0.0:
 			on_road[int(actor["lane"])] += 1
-	expect(on_road == [10, 0, 5, 5], "Wave 1 sends the fallen kingdom's formation to the player's flank: %s" % [on_road])
+	expect(on_road == [14, 0, 7, 7], "Wave 1 sends the fallen kingdom's formation to the player's flank: %s" % [on_road])
 	var drill := Sim.new()
 	drill.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
 	drill.human.fill(true)

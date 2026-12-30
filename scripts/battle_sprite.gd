@@ -8,6 +8,7 @@ const TEAMS := [Color("80c6ff"), Color("e39481"), Color("e9b66f"), Color("b3c484
 const CLIP_TIME := {"idle": 1.1, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
 
 var facing := -1
+var rampart_tier := -1
 var production := -1.0
 var sprite := Sprite2D.new()
 var art: Dictionary
@@ -94,6 +95,16 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	full_scale = sprite.scale
 	rest_y = -(float(art.get("anchor",bounds[3])) - side * .5) * sprite.scale.y
 	sprite.position.y = rest_y - lift
+	queue_redraw()
+
+func replace_rampart(texture: Texture2D, metadata: Dictionary, tier: int, angle: int) -> void:
+	# All pieces use the same one-cell footprint and pixels per unit. Each
+	# render has its own pivot. Keep the foundation, mirroring and hit flash.
+	rampart_tier = tier
+	facing = angle
+	art = metadata
+	sprite.texture = texture
+	sprite.offset = -Vector2(art.pivot[0],art.pivot[1])
 	queue_redraw()
 
 func construction(progress: float, style_name: String) -> void:

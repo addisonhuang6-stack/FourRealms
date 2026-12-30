@@ -208,7 +208,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if controls.mode!="": controls.leave_mode(); hud.notify("Command finished."); hud.refresh()
 				elif armed_build!="": cancel_build()
 				elif selected_id>=0: clear_selection()
-				else: hud.show_menu()
+				elif not hud.close_drawer(): hud.show_menu()
 			KEY_C: hud.council.open()
 			KEY_DELETE, KEY_BACKSPACE: hud._dismantle()
 			KEY_COMMA,KEY_PERIOD: turn_gate(-1 if event.keycode==KEY_COMMA else 1)
@@ -333,10 +333,16 @@ func ground_cell(screen: Vector2) -> Vector2i:
 	var result := Vector2i(cell.floor())
 	return result if Rect2i(0,0,Catalog.SIZE,Catalog.SIZE).has_point(result) else Vector2i(-1,-1)
 
-func _structure_key(proto: String, style: String) -> String:
+func _structure_key(proto: String, style: String, tier := 2, facing := -1) -> String:
+	if style.is_empty(): style = "europe"
+	if proto in ["wall","corner","gate"]:
+		var key := style+"-"+proto
+		if proto == "gate" and (facing >= 0 or tier != 2):
+			key = "facing-%s-%d" % [style, facing if facing >= 0 else 5]
+		return key if tier == 2 else key + "-t%d" % tier
 	if proto in ["hell_keep", "hell_gate"]: return proto.replace("_", "-")
 	if proto=="district": return "ward-"+style
-	return (style if not style.is_empty() else "europe") + "-" + proto
+	return style + "-" + proto
 
 func _unit_key(proto: String) -> String:
 	proto = Catalog.ELITE_ART.get(proto, proto)
@@ -375,19 +381,19 @@ func _sync(simulation_step: bool = false) -> void:
 			var target := Battlefield.project(cell)
 			var holder: BattleSprite = bodies.get(id)
 			var gate_angle := int(item.get("facing",-1))
-			if holder!=null and holder.facing!=gate_angle:
-				bodies.erase(id)
-				holder.queue_free()
-				holder=null
+			var tier: int = game.tech_tier[item.owner] if not actor and item.owner >= 0 and proto in ["wall","corner","gate"] else -1
+			if holder != null and (holder.rampart_tier != tier or holder.facing != gate_angle):
+				var next := _structure_key(proto,item.style,tier,gate_angle)
+				holder.replace_rampart(_sprite(next),artwork[next],tier,gate_angle)
 			if holder == null:
-				var key := _unit_key(proto) if actor else _structure_key(proto, item["style"])
-				if proto=="gate" and gate_angle>=0: key="facing-%s-%d" % [item.style,gate_angle]
+				var key := _unit_key(proto) if actor else _structure_key(proto,item.style,tier,gate_angle)
 				holder = BattleSprite.new()
 				holder.position = target
 				holder.ground_origin = target
 				holder.ground_target = target
 				if not actor: holder.footprint = area.size
 				holder.setup(item, _sprite(key), artwork[key])
+				holder.rampart_tier = tier
 				entities.add_child(holder)
 				bodies[id] = holder
 			alive[id] = true
@@ -519,7 +525,8 @@ func _entity_at(screen: Vector2, structures_only := false) -> int:
 	if result >= 0: return result
 	var cell := ground_cell(screen)
 	var structure: Dictionary = game._structure_at(cell.x, cell.y)
-	return int(structure.get("id", -1))
+	if structure.is_empty() or not _shown_through_fog(structure,false): return -1
+	return int(structure.id)
 
 # Test only visible soldiers and only at the preview cadence. A tower may
 # cover the entire unit behind it even though their grid cells do not touch.
@@ -940,9 +947,8 @@ func _plot(area: Rect2i, tint: Color, layer: Node2D = null) -> void:
 	(layer if layer != null else plots).add_child(polygon)
 
 func _building_ghost(proto: String, area: Rect2i, valid: bool, vertical := false) -> void:
-	var key := _structure_key(proto, Catalog.MAJOR[game.kingdoms[0]])
 	var face := gate_face if game.survival and proto=="gate" else -1
-	if face>=0: key="facing-%s-%d" % [Catalog.MAJOR[game.kingdoms[0]],face]
+	var key := _structure_key(proto,Catalog.MAJOR[game.kingdoms[0]],game.tech_tier[0],face)
 	var ghost := BattleSprite.new()
 	ghost.footprint = area.size
 	ghost.setup({"kind":"structure", "owner":0, "proto":proto,"facing":face, "wall_vertical":vertical}, _sprite(key), artwork[key])
@@ -958,7 +964,7 @@ func _update_preview() -> void:
 	_update_build_sites()
 	var cell := ground_cell(get_viewport().get_mouse_position())
 	var plan: Array[Dictionary] = []
-	var next_key := [armed_build, cell, gate_face]
+	var next_key := [armed_build, cell, gate_face, game.tech_tier[0]]
 	var area := Rect2i()
 	if cell.x >= 0:
 		if armed_build == "wall":

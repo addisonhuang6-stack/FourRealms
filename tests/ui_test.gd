@@ -13,10 +13,13 @@ func run() -> void:
 	expect(main.paused and main.hud.overlay.visible,"Start menu pauses simulation")
 	main.hud.overlay.visible=false
 	main.view_seat=0
-	expect(main.hud.scout_button.visible and not main.hud.forge_row.visible, "Defender has scout controls only")
-	var gold: int = main.game.gold[0]
-	main.hud.scout_button.pressed.emit()
-	expect(main.game.report_verified and not main.hud.scout_button.visible and main.game.gold[0] == gold - main.Catalog.SCOUT_GOLD, "Scout button verifies and charges exactly once")
+	expect(not main.hud.dispatch.visible and not main.hud.intel_button.visible,"No standing report or traitor controls for defenders")
+	var purse: int = main.game.gold[0]
+	expect(main.game.order(0,"scout",{}) != "" and main.game.gold[0] == purse,"No verification fee")
+	expect(not main.hud.details.visible and not main.hud.orders_scroll.visible and not main.hud.selection_panel.visible,"Command panes start folded")
+	main.hud.details_button.pressed.emit()
+	expect(main.hud.worker_button.is_visible_in_tree(),"More exposes town commands")
+	main.hud.close_drawer()
 	main.new_match(3, "frank", false)
 	main.hud.refresh()
 	var event := InputEventKey.new()
@@ -161,9 +164,24 @@ func run() -> void:
 			option.pressed.emit()
 			break
 	main.paused = true
-	expect(main.game.traitor == 0 and main.hud.forge_row.visible and not main.hud.scout_button.visible, "Traitor role starts from the menu")
+	expect(main.game.traitor == 0 and main.hud.intel_button.visible and not main.hud.dispatch.visible,"Traitor role starts quietly from menu")
+	main.hud.intel_button.pressed.emit()
+	expect(main.hud.forge_row.is_visible_in_tree() and main.hud.clearance.editable,"Intel drawer exposes private orders")
+	main.hud.clearance.value = 83
+	expect(main.game.clear_percent == 83,"Use slider to change required clearance")
+	var remote: Dictionary = main.game._keep(2)
+	main.hud.map._ensure_fog(main.Catalog.SIZE)
+	expect(main.bodies[remote.id].visible and main.hud.map.fog_image.get_pixel(remote.x,remote.y).a==0,"Traitor sees remote city in viewport and minimap")
 	main.hud.forge_row.get_child(2).pressed.emit()
 	expect(main.game.reported_size == 2 and not main.hud.forge_row.visible, "Send and lock the chosen estimate")
+	main.game.tick = main.game.next_wave_tick
+	main.game._spawns()
+	main.hud.refresh()
+	expect(main.hud.dispatch.visible and "Massive" in main.hud.dispatch_size.text,"Lie shown only at launch")
+	main.paused = false
+	main.hud._process(5.1)
+	main.paused = true
+	expect(not main.hud.dispatch.visible and main.hud.intel.visible,"Transient report expires without closing orders")
 	main.game.wave = 20
 	main.game.tick = 630
 	main.game.next_wave_tick = 630
@@ -184,9 +202,14 @@ func run() -> void:
 	# Allow nested containers and wrapped labels to complete Godot's deferred layout.
 	for frame in range(4): await process_frame
 	var dispatch_rect: Rect2 = main.hud.dispatch.get_global_rect()
-	var map_rect: Rect2 = main.hud.map.get_parent().get_parent().get_global_rect()
-	expect(dispatch_rect.size.y > 200 and dispatch_rect.end.y < map_rect.position.y, "Army controls %s clear the minimap %s" % [dispatch_rect, map_rect])
+	var map_rect: Rect2 = main.hud.map.get_parent().get_global_rect()
+	expect(main.hud.dispatch.visible and dispatch_rect.size.y > 55 and dispatch_rect.size.y < 200 and dispatch_rect.end.y < map_rect.position.y, "Army controls %s clear the minimap %s" % [dispatch_rect, map_rect])
 	main.new_match(3, "frank", false)
+	main.hud.refresh()
+	main.hud.map._ensure_fog(main.Catalog.SIZE)
+	remote = main.game._keep(2)
+	expect(not main.bodies[remote.id].visible and main.hud.map.fog_image.get_pixel(remote.x,remote.y).a>0.8,"Switching back to defender restores both fog layers")
+	expect(not main.hud.intel.visible and not main.hud.dispatch.visible,"Restart clears reports and orders")
 	main.game.wave = 21
 	main.game.tick = 630
 	main.game._spawn_actor(-1, "hell-ember", 12.5, 12.5, 0)
@@ -305,9 +328,27 @@ func run() -> void:
 	main.selected_id=town._structure_at(20,9).id
 	main._refresh_selection()
 	expect(hud.demolition.is_visible_in_tree() and "perimeter" in hud.demolition.tooltip_text,"Dismantling warning includes surrounding walls")
+	var wall_keys := {}
 	for style in ["east","europe","islam"]:
-		for i in range(8):
-			expect(main._sprite("facing-%s-%d"%[style,i])!=null,"All gate styles load")
+		for tier in range(5):
+			for i in range(10):
+				var kind: String = "gate" if i < 8 else ("wall" if i==8 else "corner")
+				var key: String = main._structure_key(kind,style,tier,i if i<8 else -1)
+				wall_keys[key]=true
+				expect(main.artwork.has(key) and main.artwork[key].footprint==[1.0,1.0] and main._sprite(key)!=null,"Fortification kit " +key)
+	expect(wall_keys.size()==150,"Three city styles with distinct walls, corners and eight gate angles at each tier")
+	var standing_gate: Dictionary = town._structure_at(15,10)
+	var original_gate = main.bodies[standing_gate.id]
+	var original_position: Vector2 = original_gate.position
+	for tier in range(1,5):
+		town._unlock_building({"owner":0,"proto":main.Catalog.TECH_PATH[tier-1],"built":true,"hp":1})
+		main._sync()
+		var key: String = main._structure_key("gate","europe",tier,standing_gate.facing)
+		expect(main.bodies[standing_gate.id]==original_gate and original_gate.position==original_position and original_gate.sprite.texture==main._sprite(key),"Tier change updates an existing gate in place")
+		main._building_ghost("gate",standing_gate.footprint,true)
+		var ghost = main.plots.get_child(-1)
+		expect(ghost.sprite.texture==main._sprite(main._structure_key("gate","europe",tier,main.gate_face)),"Gate preview matches construction technology")
+		main._clear_plots()
 	main.hud.show_start()
 	main.hud.show_atlas()
 	var atlas = main.hud.atlas
@@ -323,10 +364,20 @@ func run() -> void:
 				var art: Dictionary = main.artwork[key]
 				var proto := key.split("-")[1]
 				if key.begins_with("ward-"): proto = "district"
+				if key.begins_with("facing-"): proto = "gate"
 				if key.begins_with("hell-"): proto = key.replace("-", "_")
 				var size: Vector2i = main.game.footprint(proto, Vector2i(8,8)).size
 				expect(art.elevation == 30 and Vector2i(art.footprint[0], art.footprint[1]) == size and texture.get_width() == int(art.pixels[0]), key + " 30 degree art fits the correct footprint")
 	expect(textures.size() == 59, "All 59 battlefield textures in the atlas")
+	atlas.choose_group(0)
+	atlas.choose_page(3)
+	for tier in range(5):
+		atlas.tiers.get_child(tier).pressed.emit()
+		atlas.rotate.pressed.emit()
+		var preview_key: String = main._structure_key("gate","europe",tier,atlas.gate_face)
+		expect(atlas.tableau.get_child(0).get_child(0).get_child(0).texture == main._sprite(preview_key),"Atlas tier and gate rotation match the battlefield")
+	atlas.choose_group(atlas.GROUPS.size())
+	expect(not atlas.tiers.visible,"Hide wall tier controls for unit roster")
 	atlas.close()
 	print("UI_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)

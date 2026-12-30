@@ -250,6 +250,8 @@ func economy() -> void:
 	var game:=Sim.new()
 	game.setup(3,["frank","arab","persian","byzantine"],1,true)
 	game.human.fill(true)
+	# Isolate production and wages from combat bounties on the faster schedule.
+	game.next_wave_tick = 61
 	for unit in game.actors:
 		if unit.proto=="peasant": game.order(unit.owner,"stop",{"ids":[unit.id]})
 	check(game.income_food_total(0)==36 and game.worker_slots(0).is_empty(),"Isolated unstaffed farm")

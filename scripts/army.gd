@@ -106,7 +106,7 @@ static func retarget(g, actor: Dictionary, target: int) -> void:
 	actor["depart"]=g.tick
 	actor["return_path"]=path
 	actor.erase("raid_path")
-	actor.erase("pace")
+	actor["pace"] = 2.2
 
 static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 	if roster.is_empty(): return
@@ -117,10 +117,10 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = g.seed_value*3761 + 41*g.wave + column*91
 	var offset := rng.randi_range(-3,5)
-	var distance := 20 if rift else (31+rng.randi_range(0,7)+mini(14,g.wave))
-	var pace := .85
+	var distance := 20 if rift else 21 + rng.randi_range(0,4)
+	var pace := 1.85
 	for proto in roster:
-		if C.has_tag(proto,"beast"): pace=.73
+		if C.has_tag(proto,"beast"): pace=1.6
 	# Adjacent columns at the same keep approach distinct parts of its wall.
 	if g.army_target>=0: offset = (-2 if column < 2 else 4) + rng.randi_range(-1,1)
 	var formation := []
@@ -159,7 +159,7 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 		occupied[start]=true
 		g._spawn_actor(-1,proto,start.x+.5,start.y+.5,seat)
 		var actor: Dictionary = g.actors.back()
-		actor["origin_wave"] = g.wave
+		actor["origin_wave"] = 0 if rift else g.wave
 		actor["column"] = column
 		actor["raid_path"] = path
 		actor["pace"] = pace

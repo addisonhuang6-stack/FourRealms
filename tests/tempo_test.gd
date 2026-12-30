@@ -157,10 +157,11 @@ func ui_test()->void:
 	g.studied[0]["forging"] = true
 	g.studied[0]["iron_casting"] = true
 	check(is_equal_approx(g._damage(soldier,enemy), 11.0) and is_equal_approx(g._damage(archer,enemy), 9.0), "Melee research does not affect archers")
+	m.hud.toggle_drawer(m.hud.details)
 	for country in C.KINGDOM_NAME:
 		m.hud.apply_country(country)
 		await process_frame
-		var panel:Control=m.hud.court_header.get_parent().get_parent()
+		var panel:Control=m.hud.dock
 		check(panel.get_global_rect().end.y<=m.hud.size.y and panel.position.y>=60,country+" crown and controls fit")
 	m.queue_free()
 	await process_frame

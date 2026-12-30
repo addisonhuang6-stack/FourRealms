@@ -20,6 +20,7 @@ func setup(match_game: Object, surface: RefCounted) -> void:
 func sync(force: bool = false) -> void:
 	if _game == null:
 		return
+	if _game.traitor==0: return
 	var size: int = _game.Catalog.SIZE
 	var dirty: Dictionary = {} if not force else {Vector2i(-1, -1): true}
 	if not force:

@@ -14,6 +14,11 @@ const HOUSES := [
 	["east", "East Asia", "Sengoku  ·  Ming", Color("ec9379")],
 ]
 var hud
+var tiers := HBoxContainer.new()
+var tier := 0
+var gate_face := 5
+var rotate: Button
+var notice: Label
 var title: Label
 var plot: Label
 var list := VBoxContainer.new()
@@ -38,10 +43,24 @@ func setup(ui) -> void:
 	add_child(box)
 	var top := HBoxContainer.new()
 	top.add_child(hud.label("Field Atlas", 29, hud.GOLD))
-	var notice: Label = hud.label("2:1   /   Isometric", 14, hud.MUTED)
+	notice = hud.label("2:1   /   Isometric", 14, hud.MUTED)
 	notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	top.add_child(notice)
+	top.add_child(tiers)
+	tier = hud.host.game.tech_tier[0]
+	for i in range(5):
+		var unlock: String = "Start" if i == 0 else hud.host.Catalog.BUILDINGS[hud.host.Catalog.TECH_PATH[i-1]].name
+		var b: Button = hud.button("T%d  %s" % [i,unlock],choose_tier.bind(i))
+		b.add_theme_font_size_override("font_size",13)
+		b.tooltip_text = hud.host.Catalog.RAMPART_NAMES[i]
+		tiers.add_child(b)
+	rotate = hud.button("Rotate",func():
+		gate_face = (gate_face+1)%8
+		choose_page(page)
+	)
+	rotate.tooltip_text = "Turn all three gates by 45 degrees."
+	tiers.add_child(rotate)
 	var back: Button = hud.button("Back   Esc", close)
 	back.custom_minimum_size.x = 132
 	top.add_child(back)
@@ -102,6 +121,8 @@ func choose_group(index: int) -> void:
 	roster.visible=index==GROUPS.size()
 	content.visible=not roster.visible
 	if roster.visible:
+		tiers.hide()
+		notice.text = "2:1   /   Isometric"
 		show_roster()
 		return
 	hud._empty(list)
@@ -114,11 +135,19 @@ func choose_group(index: int) -> void:
 		list.add_child(item)
 	choose_page(0)
 
+func choose_tier(index: int) -> void:
+	tier = index
+	choose_page(page)
+
 func choose_page(index: int) -> void:
 	page = index
 	for b in list.get_children(): b.modulate = hud.TEAL if b.get_index() == index else Color.WHITE
 	hud._empty(tableau)
 	var proto: String = GROUPS[GROUPS.keys()[section]][page]
+	tiers.visible = proto in ["wall","corner","gate"]
+	rotate.visible = proto == "gate"
+	notice.text = hud.host.Catalog.RAMPART_NAMES[tier] if tiers.visible else "2:1   /   Isometric"
+	for i in range(5): tiers.get_child(i).modulate = hud.GOLD if i == tier else Color.WHITE
 	title.text = list.get_child(index).text
 	plot.text = "Shared designs"
 	if proto == "hell":
@@ -130,8 +159,13 @@ func choose_page(index: int) -> void:
 	else:
 		var dims: Array = hud.host.artwork[hud.host._structure_key(proto,"europe")]["footprint"]
 		plot.text = "2 × 2 hall in a 9 × 9 district" if proto=="district" else "%d × %d footprint" % dims
+		if tiers.visible:
+			var hp: float = hud.host.Catalog.BUILDINGS[proto].hp * hud.host.Catalog.RAMPART_BONUS[tier]
+			if tier >= 2: hp *= 1.2
+			plot.text = "1 × 1   ·   %d base HP" % roundi(hp)
 		for group in HOUSES:
-			display(hud.host._structure_key(proto,group[0]), group[1], group[2], group[3])
+			var key: String = hud.host._structure_key(proto,group[0],tier,gate_face if proto=="gate" else -1)
+			display(key, group[1], group[2], group[3])
 
 func display(key: String, caption: String, description: String, accent: Color) -> void:
 	var plate := PanelContainer.new()

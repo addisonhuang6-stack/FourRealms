@@ -33,7 +33,26 @@ func fresh():
 	g.food.fill(500)
 	return g
 
+func ramparts() -> void:
+	var g := Sim.new()
+	g.setup(3,["frank","ming","arab","sengoku"],1,true)
+	var test_wall := g._add_structure(0,"wall",18,11,650.0,"europe",0)
+	test_wall.hp *= 0.4
+	for tier in range(1,5):
+		var hp: float = test_wall.max_hp
+		var facility := g._add_structure(0,C.TECH_PATH[tier-1],18,11+tier,180.0,"europe",0)
+		g._unlock_building(facility)
+		var fresh_wall := g._add_structure(0,"wall",20+tier,10,650.0,"europe",0)
+		check(test_wall.max_hp > hp and is_equal_approx(test_wall.hp/test_wall.max_hp,.4),"T%d upgrades preserve wall damage ratio" % tier)
+		check(is_equal_approx(test_wall.max_hp,fresh_wall.max_hp),"T%d same strength for new and starter walls" % tier)
+		var copy := Sim.new()
+		copy.restore(g.snapshot())
+		check(is_equal_approx(copy._structure_at(18,11).max_hp,test_wall.max_hp),"T%d save does not stack wall strength" % tier)
+		var expected: float = 650.0 * C.RAMPART_BONUS[tier] * (1.2 if tier >= 2 else 1.0)
+		check(is_equal_approx(test_wall.max_hp,expected),"Masonry applied only once")
+
 func _initialize() -> void:
+	ramparts()
 	var g = fresh()
 	check(g.train_reason(0,"archer")=="","Basic archers remain available")
 	var before: Dictionary = g.snapshot()

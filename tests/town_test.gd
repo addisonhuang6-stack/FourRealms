@@ -100,9 +100,8 @@ func district() -> void:
 
 func invasion() -> void:
 	var g=fresh()
-	expect(g.wave_report(0).bearing=="","Unverified report hides flank")
-	g.order(0,"scout",{})
-	expect(g.wave_report(0).bearing==Army.bearing(3,1,0,0),"Scouts identify the flank")
+	expect(g.wave_report(0).is_empty(),"No pre-departure intelligence")
+	expect(g.order(0,"scout",{})!="","No paid verification")
 	g.tick=g.next_wave_tick
 	g._spawn_survival_wave()
 	var files:={}
@@ -113,7 +112,7 @@ func invasion() -> void:
 		expect(a.raid_path.size()>9 and a.pace>0 and a.column==0,"Live marching column")
 		for cell in a.raid_path:
 			if g.terrain[cell.y][cell.x] in ["mountain","sea","lake"]: failed+=1; push_error("Invalid march")
-	expect(files.size()==5 and g.remaining_invaders()==20,"Five different files at each keep")
+	expect(files.size()==5 and g.remaining_invaders()==28,"Five different files at each keep")
 	var loaded:=Sim.new()
 	loaded.restore(g.snapshot())
 	expect(loaded.actors.back().raid_path==g.actors.back().raid_path,"Formation survives save and load")

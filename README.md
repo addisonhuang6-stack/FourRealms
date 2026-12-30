@@ -8,6 +8,8 @@ Unzip the game. In Godot Project Manager choose **Import**, select the unpacked 
 
 Use **Menu → Restart Match → Restart Now** for a fresh start with the same settings. **Play Again** also restarts directly from the result. Choose **Main Menu** to switch kingdoms. Restarting leaves the last F5 save intact. **Continue Last Save** loads it paused.
 
+The battlefield opens with the resource strip, wave clock, command tabs and minimap. Click a tab to open its orders. Click it again to close it. **More** contains the town overview, worker, repair and sell commands, camera shortcuts and the optional event log. Select a unit or building to show its actions along the bottom.
+
 ## Technology through construction
 
 Press **V** to see costs, building progress and the next unlock. Click an available card to place a building. Completion grants each bonus once. There is no research charge or second timer. A demolished facility keeps its technology but cannot produce troops until rebuilt.
@@ -21,9 +23,23 @@ Press **V** to see costs, building progress and the next unlock. Click an availa
 
 The Archery Range, Stable and Market are independent. Build them in any order for advanced archers, cavalry or farm bonuses. The War Council on **C** still handles strategy choices separately. Older saves retain completed upgrades and credit an already paid study on load.
 
+### City walls
+
+**Field Atlas → Fortifications** lets you compare walls, corners and gates for all three cultures. Use the tier buttons to switch designs. **Rotate** previews all eight gate directions. These controls preview the artwork without changing the match.
+
+| Tier | Appearance | Wall HP | Gate HP |
+|---|---|---:|---:|
+| Opening | Pointed palisade | 650 | 800 |
+| 1 · Barracks | Timber parapet on a stone footing | 715 | 880 |
+| 2 · Smithy | Stone rampart | 858 | 1,056 |
+| 3 · Storehouse | Buttressed bastion with arrow slits | 936 | 1,152 |
+| 4 · Siege Yard | Covered fighting gallery | 1,053 | 1,296 |
+
+These values include Masonry from tier 2 onward. Ming and War Council bonuses apply separately. Each kingdom upgrades its own existing walls, corners and gates when the facility is completed. Existing damage is preserved as a fraction of maximum health. New construction and districts use the current tier. Every piece still occupies one tile.
+
 ## Your first orders
 
-- Press **E** and choose **Archer** at the top, or press **Shift + W** to compare ranged units. All six kingdoms can train a basic archer from the keep for 35 gold, 10 food and one population slot. A completed range becomes their training site. Ming retains its separate crossbowman.
+- Press **E** and choose **Archer** at the top, or press **Shift + W** to compare ranged units. All six kingdoms can train a basic archer from the keep for 35 gold, 10 food and one population slot. The Archery Range unlocks additional ranged options. Ming retains its separate crossbowman.
 - The keep supplies 10 slots. Every finished **House** adds 6, or 8 for Sengoku. Press **Q** to place one. Neither the market nor the district hall supplies housing.
 - Foundations, frames and rafters mark construction progress on the final footprint. One to four workers build at 1×, 1.7×, 2.2× and 2.5× speed. Walls, corners and gates take two builders at most. Select the site to check its active crew.
 - Select a squad to see its routes. The map draws up to three full paths plus destination markers. Melee troops take the front rank. **G** widens active defense. Focused attacks roll up into one readout with health lost and number of strikes. Each attacker has an independent cooldown.
@@ -76,13 +92,15 @@ The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° 
 
 ## The 25-wave match
 
-Wave 1 departs at 0:30 with five enemies per kingdom. Each later departure depends on the strength of the incoming army. The countdown tracks departure from the muster point. Marching time varies by terrain and flank. Multiple waves can be on the field together. The 20-minute deadline still applies.
+The opening lasts 30 game seconds. Wave 1 sends seven enemies toward each kingdom. From then on, the countdown starts once the required share of the current wave is dead. The default is 90%. The traitor can set any whole percentage from 80 to 100. For example, with 28 enemies and an 80% threshold, the timer starts on the 23rd defeat. The remaining five can still fight. Earlier survivors and extra rift troops do not affect the new wave’s quota.
 
-| Incoming threat | Strength points across four formations | Time since previous departure |
+The right panel tracks clearance and switches to a countdown when the threshold is met. The 20-minute deadline stays in effect. Wave 25 requires clearing every surviving invader.
+
+| Upcoming strength | Threat points across four formations | Countdown after clearance |
 |---|---:|---:|
-| Small | 24 or fewer | 24 s |
-| Medium | 25–36 | 31 s |
-| Massive | 37 or more | 38 s |
+| Small | 35 or fewer | 5 s |
+| Medium | 36–52 | 8 s |
+| Massive | 53 or more | 11 s |
 
 An Ember counts for one point, an Iron Ram for four and the Tidelord for sixteen. The full weights are in [wave_plan.gd](scripts/wave_plan.gd). An elite formation can give you more preparation time than a larger group of Embers.
 
@@ -103,13 +121,11 @@ After eight seconds without a hit, surviving keeps, towers, gates, walls and cor
 
 ### Dispatches
 
-The left panel estimates the incoming threat. After the opening wave, **Est.** marks an unverified countdown. If the traitor reports a massive army as small, the estimate expires after 24 seconds and reads **Overdue?** until departure at 38 seconds. The reverse bluff can bring an army 14 seconds earlier than expected.
+The left-hand report appears only when the army deploys. It fades after five seconds of active play. Its size estimate can be false. There is no verification action.
 
-As the traitor you see the real count. Select **Small**, **Medium** or **Massive** to send one estimate per wave. Leaving it alone sends the truth. Rivals use these reports to prioritize training until they have 4, 6 or 9 soldiers. The true roster and departure time stay fixed. The real number is announced when the wave departs.
+The traitor has live vision of the entire battlefield and minimap from the start. Open **Intel** on the right to see the next formation’s true size, send one estimate or adjust the clearance threshold. The slider locks once a recovery countdown starts. The setting carries over until changed. The opening always lasts 30 game seconds. The true formation determines the countdown length regardless of the report.
 
-Dispatch trust starts at 100. A false estimate costs 35 points. An accurate report restores 10 up to 100. Each report is scored once, when verified or when the wave departs. Below 50, computer defenders plan for six troops until a scout verifies the actual threat or trust recovers.
-
-As a defender, **Send scouts** spends 10 gold to reveal the exact count and correct departure time to every kingdom, expose any forgery and lock the report until departure. Save this action for a suspicious estimate when gold is tight.
+Trust starts at 100. A lie costs 35 points at launch. A truthful report or silence restores 10, up to 100. Below 50, computer defenders ignore estimates. A trusted small report delays their interception and reduces recruitment urgency. Computer kingdoms also train ranged defenders, improve their economy, expand housing, move to intercept approaching columns and pay for urgent repairs.
 
 ### The final push
 
@@ -159,11 +175,11 @@ Press **Tab** to pause and see the field commands and four keeps. Press it again
 | B / Shift + C | Place a local beacon or show a cheer. F6–F8 and F10–F12 mark local signals for 12 seconds. |
 | Tab / Enter / Home / End | Open the single-player command panel. Click a kingdom to inspect it. |
 | Shift + L / comma / period | Show terrain contours or rotate a selected gate left or right. |
-| Backtick / Esc | Pause or resume. Esc cancels tools, placement or selection, then opens the pause menu. |
+| Backtick / Esc | Pause or resume. Esc cancels tools, placement or selection, closes an open drawer, then opens the pause menu. |
 | F5 / F9 | Quick save or load. Saves include groups, bookmarks, queued orders and production remainders. |
 | O | Navy page in legacy siege games. |
 
-[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. Current survival saves keep their pending departure time. Subsequent waves follow the new strength tiers. Previous repair crews are released when loading an older save. New saves include current reports, scouting, army orders and volley cooldowns, along with strategy ranks, events and abilities. Survival saves from before the council update receive the points earned by their current wave.
+[RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. New saves preserve wave progress, the clearance threshold, a running countdown, forged reports, army orders, volley cooldowns and technology. For saves made before wave tracking, living invaders form the first clearance group on load. Earlier saves also gain the appropriate wall upgrades.
 
 ## Rebuilding the sprites
 
@@ -174,6 +190,8 @@ blender --background --factory-startup --python tools/architecture/render.py -- 
 python3 tools/architecture/install.py ../buildings-30
 blender --background --factory-startup --python tools/architecture/render.py -- ../buildings-30 town
 python3 tools/architecture/install_town.py ../buildings-30
+blender --background --factory-startup --python tools/architecture/render.py -- ../ramparts ramparts
+python3 tools/architecture/install_ramparts.py ../ramparts
 ```
 
 The atlas and building cards load the same textures as the battlefield. Legacy siege roads are painted in batches by the terrain renderer so diagonal paths and bridges connect over height changes. The standalone road pieces are included for art reuse.

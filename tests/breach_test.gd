@@ -107,7 +107,7 @@ func dispatch() -> void:
 	var g = fresh()
 	var infantry := Plan.build(3,5)
 	var armored := Plan.build(3,3)
-	check(infantry.total == armored.total and infantry.delay < armored.delay, "A heavier roster earns more time at equal headcount")
+	check(Plan.tier(35) < Plan.tier(36) and Plan.tier(52) < Plan.tier(53) and infantry.strength >= infantry.total and armored.strength > armored.total, "Threat scoring counts heavy enemies and both timer thresholds")
 	var actual := 0
 	for seed_value in [3,11,77]:
 		var elapsed := 0
@@ -119,19 +119,21 @@ func dispatch() -> void:
 			elapsed += int(p.delay)
 			if n > 1: delays[p.delay] = true
 		check(delays.size() == 3 and elapsed <= C.SURVIVAL_LIMIT-240, "Three preparation lengths and four minutes of cleanup for seed %d" % seed_value)
-		check(total >= 680, "Larger forces for seed %d" % seed_value)
-		print("ROSTER ",seed_value," total=",total," last departure=",elapsed)
-	g.wave = 1
-	g.tick = 30
-	g.next_wave_tick = 54
-	g._prepare_dispatch()
-	check(g.order(2,"traitor",{"action":"report","size":2}) == "", "Overestimate a small raid")
+		check(total >= 1000, "Larger forces for seed %d" % seed_value)
+		print("ROSTER ",seed_value," total=",total," total countdown time=",elapsed)
+	g.tick = C.OPENING_DELAY
+	g._spawns()
+	for a in g.actors: a.hp = 0
+	g._cleanup()
+	g._spawns()
 	actual = g.next_wave_tick
-	g.tick = 53
-	check(g.wave_report(0).eta == 15 and g.wave_report(2).eta == 1, "A false alarm can also give a defender too much time")
+	check(g.order(2,"traitor",{"action":"report","size":2}) == "", "Overestimate a small raid")
+	g.tick = actual-1
+	g._spawns()
+	check(g.wave==1 and g.wave_report(0).is_empty(),"No advance report or early spawn")
 	g.tick = actual
 	g._spawns()
-	check(g.wave == 2 and g.remaining_invaders() == 20, "Early arrival still follows the real schedule")
+	check(g.wave == 2 and g.remaining_invaders() == g.wave_plans[1].total and g.active_dispatch.public_size == 2,"Departure follows the real schedule and displays the lie")
 
 func _initialize() -> void:
 	breach()
