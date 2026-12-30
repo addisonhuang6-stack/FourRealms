@@ -104,7 +104,7 @@ func choose_group(index: int) -> void:
 	if roster.visible:
 		show_roster()
 		return
-	for b in list.get_children(): b.free()
+	hud._empty(list)
 	var entries: Array = GROUPS[GROUPS.keys()[index]]
 	for i in range(entries.size()):
 		var proto: String = entries[i]
@@ -117,7 +117,7 @@ func choose_group(index: int) -> void:
 func choose_page(index: int) -> void:
 	page = index
 	for b in list.get_children(): b.modulate = hud.TEAL if b.get_index() == index else Color.WHITE
-	for child in tableau.get_children(): child.free()
+	hud._empty(tableau)
 	var proto: String = GROUPS[GROUPS.keys()[section]][page]
 	title.text = list.get_child(index).text
 	plot.text = "Shared designs"
@@ -158,7 +158,7 @@ func display(key: String, caption: String, description: String, accent: Color) -
 	box.add_child(subtitle)
 
 func show_roster()->void:
-	for item in roster.get_children():item.free()
+	hud._empty(roster)
 	var c=hud.host.Catalog
 	for proto in c.UNIT_ORDER:
 		var unit:Dictionary=c.UNITS[proto]
@@ -186,7 +186,7 @@ func show_roster()->void:
 		row.add_child(info)
 		var country:String=c.KINGDOM_NAME.get(unit.kingdom,"Common")
 		var facility:String=c.BUILDINGS[hud.host.game.training_site(proto)].name
-		if facility=="Siege Yard": facility="Siege mode"
+		if proto=="silver": facility="Barracks · T2"
 		info.add_child(hud.label(unit.name,17,hud.skin.gold))
 		info.add_child(hud.label(country+" · "+facility,13,hud.skin.accent))
 		var data:="Gathers and builds" if proto=="peasant" else "%d HP  ·  %d ATK  ·  %.1fs"%[unit.hp,unit.damage,unit.period]

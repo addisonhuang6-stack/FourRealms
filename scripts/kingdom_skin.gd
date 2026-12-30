@@ -77,6 +77,7 @@ func decorate(node:Control)->void:
 	node.queue_redraw()
 
 func inlay(p:Control)->void:
+	if p.get_meta("plain",false): return
 	if p.has_meta("dispatch"):
 		Art.new().dispatch(p,self)
 		return

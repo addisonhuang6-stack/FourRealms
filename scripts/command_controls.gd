@@ -266,7 +266,7 @@ func key(event: InputEventKey) -> bool:
 	return true
 
 func tool_site(pos: Vector2) -> Dictionary:
-	var site: Dictionary=host.entity(host._entity_at(pos))
+	var site: Dictionary=host.entity(host._entity_at(pos,true))
 	if site.get("kind")!="structure":
 		var cell: Vector2i=host.ground_cell(pos)
 		site=host.game._structure_at(cell.x,cell.y)
@@ -379,6 +379,7 @@ func unit_status(a: Dictionary) -> String:
 func after_tick() -> void:
 	for hit in host.game.combat_events:
 		if hit.has("alarm"):
+			host.hud.attack_alert()
 			alert_cell=hit.alarm
 			alert_until=host.game.tick+5
 			break

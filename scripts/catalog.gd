@@ -132,27 +132,31 @@ const BUILDINGS := {
 const CIVIL: Array[String] = ["house", "farm", "gold", "silver", "market", "district", "store"]
 const MILITARY: Array[String] = ["wall", "corner", "gate", "tower", "range", "barracks", "stable", "smith", "siege"]
 
-# Branches draw top to bottom. "need" is the previous study. "also" is an extra finished building.
-const TECH_BRANCHES: Array = [
-	{"title": "Fields", "ids": ["wheelbarrow", "horse_collar", "heavy_plow"]},
-	{"title": "Infantry", "ids": ["forging", "iron_casting", "squires"]},
-	{"title": "Archery", "ids": ["fletching", "bodkin"]},
-	{"title": "Cavalry", "ids": ["husbandry"]},
-	{"title": "Masonry", "ids": ["masonry", "fortified_tower"]},
-]
-const TECHS := {
-	"wheelbarrow": {"name": "Wheelbarrow", "building": "keep", "need": "", "also": "", "gold": 30, "food": 50, "silver": 0, "seconds": 16, "text": "Peasants move faster. Each farmhand brings +2 food, each miner +2 gold."},
-	"horse_collar": {"name": "Horse Collar", "building": "keep", "need": "", "also": "", "gold": 0, "food": 40, "silver": 0, "seconds": 14, "text": "Each farm grows +4 food a minute."},
-	"heavy_plow": {"name": "Heavy Plow", "building": "keep", "need": "horse_collar", "also": "", "gold": 40, "food": 70, "silver": 0, "seconds": 20, "text": "Each farm grows +6 more food a minute."},
-	"forging": {"name": "Forging", "building": "barracks", "need": "", "also": "", "gold": 70, "food": 0, "silver": 0, "seconds": 18, "text": "Melee infantry hit +2 harder."},
-	"iron_casting": {"name": "Iron Casting", "building": "barracks", "need": "forging", "also": "", "gold": 110, "food": 40, "silver": 0, "seconds": 24, "text": "Melee infantry hit +2 harder again."},
-	"squires": {"name": "Squires", "building": "barracks", "need": "", "also": "", "gold": 0, "food": 60, "silver": 0, "seconds": 16, "text": "Infantry move 15% faster."},
-	"fletching": {"name": "Fletching", "building": "range", "need": "", "also": "", "gold": 60, "food": 30, "silver": 0, "seconds": 18, "text": "Archers gain +1 damage and +0.5 range."},
-	"bodkin": {"name": "Bodkin Arrow", "building": "range", "need": "fletching", "also": "", "gold": 90, "food": 40, "silver": 0, "seconds": 22, "text": "Archers gain +1 damage and +0.5 range again."},
-	"husbandry": {"name": "Husbandry", "building": "stable", "need": "", "also": "", "gold": 0, "food": 70, "silver": 0, "seconds": 16, "text": "Cavalry move 20% faster."},
-	"masonry": {"name": "Masonry", "building": "keep", "need": "", "also": "", "gold": 80, "food": 0, "silver": 0, "seconds": 20, "text": "Buildings gain 20% health and rise faster."},
-	"fortified_tower": {"name": "Fortified Tower", "building": "keep", "need": "masonry", "also": "tower", "gold": 60, "food": 40, "silver": 0, "seconds": 18, "text": "Towers shoot farther and hit +3 harder."},
+# The first finished copy grants permanent knowledge. Recruitment still
+# requires a working producer. Branches are independent of the main sequence.
+const TECH_PATH := ["barracks", "smith", "store", "siege"]
+const TECH_BRANCHES := ["range", "stable", "market"]
+const BUILDING_TECH := {
+	"barracks": {"grants":["forging","squires"], "unlock":"Spearman · Smithy", "effect":"Melee infantry +2 attack. Infantry move 15% faster."},
+	"smith": {"grants":["iron_casting","masonry"], "unlock":"Silver Guard · Storehouse", "effect":"Melee infantry +2 attack. Buildings gain 20% HP and build faster."},
+	"store": {"grants":["wheelbarrow","heavy_plow","fortified_tower"], "unlock":"Siege Yard · stronger towers", "effect":"Faster workers, richer harvests. Towers gain 3 damage and 1 range."},
+	"siege": {"grants":["bodkin"], "unlock":"Sapper", "effect":"Ranged troops gain 1 damage and 0.5 range."},
+	"range": {"grants":["fletching"], "unlock":"Warden", "effect":"Ranged troops gain 1 damage and 0.5 range."},
+	"stable": {"grants":["husbandry"], "unlock":"Light Cavalry", "effect":"Cavalry move 20% faster."},
+	"market": {"grants":["horse_collar"], "unlock":"Extra food on every farm", "effect":"Markets generate gold. Farms gain 4 base food."},
 }
+
+static func tech_unlock(proto: String, kingdom: String) -> String:
+	match proto:
+		"siege":
+			if kingdom == "persian": return "Sapper · Ballista"
+		"stable":
+			if kingdom == "arab": return "Lancer"
+			if kingdom == "frank": return "Light Cavalry · Heavy Cavalry"
+		"range":
+			if kingdom == "ming": return "Warden · Crossbowman"
+			if kingdom == "byzantine": return "Warden · Greek Fire"
+	return BUILDING_TECH[proto].unlock
 
 const UNIT_ORDER: Array[String] = [
 	"peasant", "militia", "spear", "archer", "rider", "silver", "warden", "sapper",

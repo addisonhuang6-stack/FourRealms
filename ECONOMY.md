@@ -35,7 +35,7 @@ Peasants are workers, tagged `worker`. They do not march with All March. The two
 ## 3. How work is assigned
 
 - Select workers with **I**, **Shift + I**, a click or a selection box. Right-click a building or site to reserve a post. Right-click empty ground to wait. **A** restores automatic work.
-- Each farm, gold mine and silver mine has two worker slots. In survival, walls, gates and corners take up to two builders. Other sites take four. One to four builders produce 1×, 1.7×, 2.2× and 2.5× progress while present. Repairs take up to two workers. Extra builders return to automatic work after a plot opens.
+- Each farm, gold mine and silver mine has two worker slots. In survival, walls, gates and corners take up to two builders. Other sites take four. One to four builders produce 1×, 1.7×, 2.2× and 2.5× progress while present. Repairs take no workers. Extra builders return to automatic work after a plot opens.
 - Free villagers prefer construction and then fill reachable resource jobs. They keep their current gathering assignment when possible. If every available gatherer is manually assigned, one can help build and then return to the reserved post.
 - The building panel shows current and incoming workers. **+ Worker** prefers idle hands, then transfers an automatic gatherer. **− Worker** releases one worker to wait nearby.
 - A building starts paying its base yield once finished. The numbers in the HUD and each settlement count only live, present workers. The bonus is based on staffing at settlement time. Time spent walking does not generate a separate payment.
@@ -53,7 +53,7 @@ Peasants are workers, tagged `worker`. They do not march with All March. The two
 
 With two workers a farm produces **6 food every five seconds**, or 72 per minute. A standard keep alternates 7 and 8 gold. Each resource carries its fraction into the next payment, including across saves.
 
-Wheelbarrow adds 6 food per farmhand and 6 gold per gold miner each minute. Horse Collar adds 12 food per farm per minute. Heavy Plow adds another 18.
+The first completed Storehouse grants Wheelbarrow and Heavy Plow. They add 6 food per farmhand, 6 gold per gold miner and 18 food per farm each minute. The first completed Market grants Horse Collar, adding 12 food per farm per minute.
 
 Legacy siege uses one third of these production rates, a 60-second harvest and a 40-second cart schedule.
 

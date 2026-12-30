@@ -4,7 +4,22 @@ An angled 2.5D real-time defense game, made with Godot 4.7.2.
 
 ## Start
 
-Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select your role, kingdom and map seed.
+Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select **New Game**, then choose your role, kingdom, map seed and speed. **How to Play** explains the opening. The default is 1.5×. The 20-minute game clock takes 13 minutes 20 seconds of active play at this speed. You can switch between 1×, 1.5×, 2× and 4× during a match.
+
+Use **Menu → Restart Match → Restart Now** for a fresh start with the same settings. **Play Again** also restarts directly from the result. Choose **Main Menu** to switch kingdoms. Restarting leaves the last F5 save intact. **Continue Last Save** loads it paused.
+
+## Technology through construction
+
+Press **V** to see costs, building progress and the next unlock. Click an available card to place a building. Completion grants each bonus once. There is no research charge or second timer. A demolished facility keeps its technology but cannot produce troops until rebuilt.
+
+| Tier | Finish | Unlocks |
+|---|---|---|
+| 1 | Barracks | Spearmen, kingdom infantry and the Smithy. Melee infantry hit harder and infantry move faster. |
+| 2 | Smithy | Silver Guards at the Barracks and the Storehouse. Stronger melee weapons, 20% more building HP and faster construction. |
+| 3 | Storehouse | Siege Yard, stronger towers, faster workers and improved harvests. |
+| 4 | Siege Yard | Sappers and the Persian Ballista on R. Ranged troops gain 1 damage and 0.5 range. |
+
+The Archery Range, Stable and Market are independent. Build them in any order for advanced archers, cavalry or farm bonuses. The War Council on **C** still handles strategy choices separately. Older saves retain completed upgrades and credit an already paid study on load.
 
 ## Your first orders
 
@@ -31,7 +46,7 @@ Combat and movement resolve in tenths of a game second. The wave timer, construc
 
 Select a soldier to see the time until the next strike. A group shows how many weapons are ready. After a focused kill, the next queued move starts on the following movement sample, even while the weapon is recovering.
 
-Recruitment cards include weapon research in attack and range. Hover to see sustained damage per second before situational bonuses. The field atlas lists base intervals. Shock Troops reduces eligible melee and cavalry intervals by 20%, rounded to tenths. Watch Rotation changes the tower interval from 3 to 2 seconds.
+Recruitment cards include technology bonuses in attack and range. Hover to see sustained damage per second before situational bonuses. The field atlas lists base intervals. Shock Troops reduces eligible melee and cavalry intervals by 20%, rounded to tenths. Watch Rotation changes the tower interval from 3 to 2 seconds.
 
 The six courts have distinct rooflines, panel joinery, portrait frames and dispatch bindings. Hover over the kingdom heading to see its special rules. The field sprites use individual scales for the Hell army and a shared scale for human infantry. Militia and Embers both stand about 30 world pixels tall. Long spears and banners extend above the helmets of foot soldiers.
 
@@ -41,14 +56,14 @@ Start a new survival match to get the 14×14 town. Existing saves keep their bui
 
 - **Gates** open to friendly troops and block ground invaders. Select a gate or place a new one. Click a compass arrow or press **,** and **.** to turn it in 45° steps. Facing changes the artwork. A gate occupies one walkable tile in any orientation.
 - **Expansion** unlocks on wave 5. Press **Q** and choose **District Hall** for 240 gold. Pick an explored center with 9×9 clear land and a route for workers. The hall occupies 2×2 tiles. Build houses inside the new perimeter for more population. Its perimeter includes two gates and two arrow towers. A shared gate can line up with an existing entrance. Trees and stones are decorative and yield to construction.
-- **Dismantle** a structure by selecting it and confirming within four seconds. The keep is permanent. Wait eight seconds after taking damage. Preserve enough housing for everyone. Purchased buildings return half their gold cost multiplied by remaining health. Starting buildings and included walls and towers return zero. Removing a district hall clears the defenses that came with it. Independently placed buildings stay.
+- Select a structure and click **Dismantle** or press **Delete** or **Backspace**. Confirm within four seconds to accept the displayed refund. The keep is permanent. Wait eight seconds after taking damage. Preserve enough housing for everyone. Purchased buildings return half their gold cost multiplied by remaining health. Starting buildings and included walls and towers return zero. Removing a district hall clears the defenses that came with it. Independently placed buildings stay.
 - **Reading units** starts with their equipment. Look for the straw hat and basket on a worker, the green hood and short bow on an archer, the purple cloak and longbow on a warden, and the horizontal weapon on a Ming crossbowman.
 - **Income meters** show the next gold and food settlement and the current silver stage. Silver passes through mining, waiting for a cart and delivery. The thin bar above each completed farm or mine shows time to harvest. The population meter shows occupied housing.
 - **Survival income** arrives every 5 seconds. Gross production is three times the legacy rate. A staffed farm with two peasants produces 72 food per minute before upgrades. Upkeep is still paid once a minute. Silver carts depart every 10 seconds when ore is ready, then take 2–6 seconds to arrive.
 
 ## Reading the battlefield
 
-Open **Field Atlas** from the start or pause menu. Select **Units** to compare the silhouettes, training sites and base stats of all 20 human units. Browse the 18 building types in all three cultures, two Hell fortifications and three road pieces. Gold and silver mines and markets are available in survival. The storehouse, smithy, siege yard and dock are displayed in the atlas for legacy siege games.
+Open **Field Atlas** from the start or pause menu. Select **Units** to compare the silhouettes, training sites and base stats of all 20 human units. Browse the 18 building types in all three cultures, two Hell fortifications and three road pieces. Gold and silver mines and markets are available in survival. The Smithy, Storehouse and Siege Yard now work in survival. Docks are for legacy siege games.
 
 The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° heading for 2∶1 diamonds. Local roads link the keep, gates and workplaces. They follow the current town layout and give no speed bonus. The plot preview shows the final footprint and platform height. Sloping sites have a horizontal foundation with a retaining wall on the downhill side. Press **Shift + L** to show or hide contour lines. Teal marks the lowland boundary. Gold lines separate higher slopes. One elevation level adds 0.45 tiles of sight to the existing vision radius. Placement shows the height of the anchor cell and the corresponding sight bonus. Terrain type controls travel speed.
 
@@ -124,10 +139,10 @@ Press **Tab** to pause and see the field commands and four keeps. Press it again
 
 | Keys | Action |
 |---|---|
-| Q / W / E / R | Town, fortifications, infantry and villagers, cavalry. Shift + W opens the ranged roster. Press Q or W again to cycle affordable plans. |
-| V / C | Research, War Council. Shift + Q / E / R activates the unlocked strategy skills. |
+| Q / W / E / R | Town, fortifications, infantry and villagers, cavalry and siege. Shift + W opens the ranged roster. Press Q or W again to cycle affordable plans. |
+| V / C | Building technologies, War Council. Shift + Q / E / R activates the unlocked strategy skills. |
 | K / L | Repair or sell. Hover over a building for the quote. Each repair costs 2 gold per second for up to 20 HP. Click again to stop. A district sale requires a second click within four seconds. |
-| Left-click or drag / Shift | Select one or box-select a squad. Shift adds units. While building, click to place or drag a wall. Right-click cancels placement. |
+| Left-click or drag / Shift | Select one or box-select a squad. Shift adds units. Click to place one building, Shift-click for repeated placement or drag a wall. Right-click cancels placement. |
 | Right-click / Ctrl + Shift + left-click | Right-click ground to march to a post. Right-click an enemy to focus fire. Ctrl + Shift + left-click to stop and fight along the route. |
 | Alt + left-click | Move without stopping to engage. Normal defense resumes on arrival. |
 | Ctrl + left-click / Ctrl + Alt + left-click | Focus an enemy or cover the clicked area. Add Alt to escort an ally or guard an area. |

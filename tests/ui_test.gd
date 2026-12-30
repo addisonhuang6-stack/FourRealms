@@ -80,18 +80,18 @@ func run() -> void:
 	main.paused = false
 	main.motion_accum = 0.0
 	var order_tick: int = main.game.tick
-	main._process(.1)
+	main._process(.1 / main.speed)
 	expect(main.game.tick == order_tick and original.distance_to(Vector2(float(actor["x"]), float(actor["y"]))) > .01, "Movement starts within a tenth of a second, before the next battle tick")
 	var start_position: Vector2 = holder.ground_origin
 	var end_position: Vector2 = holder.ground_target
 	for fraction in [.25, .5, .75]:
-		main._process(.025)
+		main._process(.025 / main.speed)
 		expect(holder.position.is_equal_approx(start_position.lerp(end_position, fraction)), "Unit covers equal distance per frame interval")
 		expect(holder.clip == "walk", "Walking continues throughout a movement segment")
 	main._sync()
 	expect(holder.ground_origin == start_position, "HUD commands preserve the current motion segment")
 	var previous_end: Vector2 = holder.ground_target
-	main._process(.05)
+	main._process(.05 / main.speed)
 	expect(holder.ground_origin == previous_end and holder.position.distance_to(previous_end) > .01 and holder.clip == "walk", "Movement continues smoothly across simulation updates")
 	main.paused = true
 	var paused_position: Vector2 = holder.position

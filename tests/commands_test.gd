@@ -62,7 +62,7 @@ func run() -> void:
 	for item in m.hud.cards: check(not C.has_tag(item.proto,"cavalry"),"No cavalry in infantry")
 	press(KEY_R)
 	check(m.hud.current_tab=="mounted" and not m.hud.cards.is_empty(),"Cavalry page")
-	for item in m.hud.cards: check(C.has_tag(item.proto,"cavalry"),"Mounted roster")
+	for item in m.hud.cards: check(C.has_tag(item.proto,"cavalry") or C.has_tag(item.proto,"siege"),"Mounted and siege roster")
 	press(KEY_V)
 	check(m.hud.current_tab=="tech","Research")
 	press(KEY_TAB)

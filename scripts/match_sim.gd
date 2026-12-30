@@ -52,8 +52,7 @@ var siege_paths: Array = []
 var road_sets: Array = []
 var last_paved: Array[Vector2i] = []
 var studied: Array = [{}, {}, {}, {}]
-var study_id: Array = ["", "", "", ""]
-var study_left: Array = [0, 0, 0, 0]
+var tech_tier: Array = [0, 0, 0, 0]
 const ROAD_LINK := 20
 var log_lines: Array[String] = []
 var permits := {}
@@ -89,8 +88,7 @@ var movement_tracks: Dictionary = {}
 
 func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool = false) -> void:
 	studied = [{}, {}, {}, {}]
-	study_id = ["", "", "", ""]
-	study_left = [0, 0, 0, 0]
+	tech_tier = [0, 0, 0, 0]
 	survival = defend_waves
 	seed_value = seed
 	campaign = Strategy.fresh(seed)
@@ -185,7 +183,6 @@ func step(movement_seconds: float = 1.0) -> void:
 			advance_slice(false)
 		movement_seconds=Catalog.SLICE
 	tick += 1
-	_advance_study()
 	if survival: Strategy.tick(self)
 	_ai()
 	if not survival:
@@ -288,7 +285,7 @@ func _run_order(seat: int, kind: String, payload: Dictionary) -> String:
 	if kind == "train":
 		return _train(seat, str(payload["proto"]))
 	if kind == "research":
-		return _research(seat, str(payload.get("id", "")))
+		return "Technology advances when construction finishes. Press V to see the next building."
 	if kind == "staff":
 		return _staff_site(seat, payload)
 	if kind == "work":
@@ -350,6 +347,7 @@ func _build(seat: int, proto: String, x: int, y: int, wall_axis: int = -1, facin
 	if kingdoms[seat] == "ming" and proto in ["wall", "corner", "gate", "tower", "keep"]:
 		hp *= Catalog.MING_WALL_HP
 	var structure := _add_structure(seat, proto, x, y, hp, Catalog.MAJOR[kingdoms[seat]], -1)
+	_walk_tick = -2
 	if survival: _update_tactical_obstacles()
 	if not survival:
 		for cell in _pave_link(seat, structure["footprint"]):
@@ -402,7 +400,7 @@ func build_candidates(seat: int, proto: String) -> Dictionary:
 	var spec: Dictionary = Catalog.BUILDINGS[proto]
 	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]):
 		return {}
-	if proto == "district": return {}
+	if proto == "district" or not tech_reason(seat,proto).is_empty(): return {}
 	var near := _distances_from_city(seat, ROAD_LINK)
 	for cell: Vector2i in near:
 		if _footprint_problem(seat, proto, cell).is_empty():
@@ -419,11 +417,16 @@ func _build_reason(seat: int, proto: String, x: int, y: int) -> String:
 	return ""
 
 func _build_site_reason(seat: int, proto: String, anchor: Vector2i, _network: Dictionary) -> String:
-	var problem := _footprint_problem(seat, proto, anchor)
+	var problem := tech_reason(seat, proto)
+	if not problem.is_empty(): return problem
+	problem = _footprint_problem(seat, proto, anchor)
 	if not problem.is_empty():
 		return problem
-	if not _peasants_can_reach(seat, footprint(proto, anchor)):
+	var area := footprint(proto, anchor)
+	if not _peasants_can_reach(seat, area):
 		return "Your peasants cannot walk there"
+	if survival and area.size != Vector2i.ONE and _cuts_off_crew(seat,area):
+		return "That would trap your workers. Leave a path to a gate."
 	return ""
 
 func _footprint_problem(seat: int, proto: String, anchor: Vector2i) -> String:
@@ -548,6 +551,8 @@ func train_reason(seat: int, proto: String) -> String:
 		return "Hell units cannot be recruited"
 	if not _has_building(seat, training_site(mapped), true):
 		return "Needs %s" % Catalog.BUILDINGS[training_site(mapped)]["name"]
+	if mapped == "silver" and tech_tier[seat] < 2:
+		return "Tier 2 · finish a Smithy"
 	if pop_used(seat) + int(unit["pop"]) > pop_cap(seat):
 		return "Population full · build a House (Q)"
 	var cost := Catalog.sapper_cost(kingdom, mapped)
@@ -662,7 +667,7 @@ func _ai_seat(seat: int) -> void:
 	if _count_actors(seat, "peasant") == 0 and food[seat] >= Catalog.PEASANT_FOOD:
 		if _train(seat, "peasant") == "":
 			return
-	if built < 12:
+	if built < 14:
 		var plan: Array[String] = []
 		if not _has_building(seat, "house"):
 			plan.append("house")
@@ -678,7 +683,10 @@ func _ai_seat(seat: int) -> void:
 			plan.append("gold")
 		if not _has_building(seat, "silver"):
 			plan.append("silver")
-		if not _has_building(seat, "siege"):
+		var next := next_tech(seat)
+		if next != "" and not _has_building(seat, next):
+			plan.append(next)
+		elif tech_tier[seat] == Catalog.TECH_PATH.size() and not _has_building(seat, "siege"):
 			plan.append("siege")
 		if _count_proto(seat, "farm") < 3:
 			plan.append("farm")
@@ -705,8 +713,6 @@ func _ai_seat(seat: int) -> void:
 		_train(seat, "militia")
 
 func _ai_defend(seat: int) -> void:
-	if gold[seat] >= 120 and food[seat] >= 70:
-		_ai_study(seat)
 	for actor in actors:
 		if int(actor["owner"]) != seat or float(actor["hp"]) <= 0.0 or _is_worker(actor):
 			continue
@@ -734,6 +740,9 @@ func _ai_defend(seat: int) -> void:
 		plan.append("gold")
 	if _count_proto(seat, "farm") < 3:
 		plan.append("farm")
+	var next := next_tech(seat)
+	if next in ["smith","store"] and not _has_building(seat,next):
+		plan.append(next)
 	var goal := _defense_goal(seat)
 	var thin := _soldier_count(seat) < goal
 	var fed := food[seat] >= food_upkeep_total(seat) + Catalog.FOOD_SOLDIER
@@ -763,70 +772,47 @@ func _ai_train_defender(seat: int) -> bool:
 		return _train(seat, "spear") == ""
 	return _train(seat, "militia") == ""
 
-func _ai_study(seat: int) -> void:
-	if str(study_id[seat]) != "":
-		return
-	for id in ["wheelbarrow", "horse_collar", "heavy_plow", "forging", "squires", "masonry"]:
-		if _research(seat, id) == "":
-			return
-
 func _knows(seat: int, id: String) -> bool:
 	if seat < 0 or seat > 3 or studied.is_empty():
 		return false
 	return bool(studied[seat].get(id, false))
 
-func research_reason(seat: int, id: String) -> String:
-	if not Catalog.TECHS.has(id):
-		return "That study does not exist"
-	if _knows(seat, id):
-		return "Already studied"
-	if str(study_id[seat]) != "":
-		return "A study is already underway"
-	var spec: Dictionary = Catalog.TECHS[id]
-	var need := str(spec["need"])
-	if need != "" and not _knows(seat, need):
-		return "Study %s first" % Catalog.TECHS[need]["name"]
-	var building := str(spec["building"])
-	if not _has_building(seat, building, true):
-		return "Needs a finished %s" % Catalog.BUILDINGS[building]["name"]
-	var extra := str(spec["also"])
-	if extra != "" and not _has_building(seat, extra, true):
-		return "Needs a finished %s" % Catalog.BUILDINGS[extra]["name"]
-	if gold[seat] < int(spec["gold"]) or silver[seat] < int(spec["silver"]) or food[seat] < int(spec["food"]):
-		return "Not enough resources"
-	return ""
+func next_tech(seat: int) -> String:
+	var tier: int = tech_tier[seat]
+	return Catalog.TECH_PATH[tier] if tier < Catalog.TECH_PATH.size() else ""
 
-func _research(seat: int, id: String) -> String:
-	var reason := research_reason(seat, id)
-	if reason != "":
-		return reason
-	var spec: Dictionary = Catalog.TECHS[id]
-	gold[seat] -= int(spec["gold"])
-	silver[seat] -= int(spec["silver"])
-	food[seat] -= int(spec["food"])
-	study_id[seat] = id
-	study_left[seat] = int(spec["seconds"])
-	say("%s begins studying %s" % [Catalog.SEAT_NAME[seat], spec["name"]])
-	return ""
+func tech_reason(seat: int, proto: String) -> String:
+	var required := Catalog.TECH_PATH.find(proto)
+	if required <= tech_tier[seat]: return ""
+	return "Needs Tier %d · finish %s" % [required,Catalog.BUILDINGS[Catalog.TECH_PATH[required-1]].name]
 
-func _advance_study() -> void:
-	for seat in range(4):
-		if str(study_id[seat]) == "":
-			continue
-		study_left[seat] = int(study_left[seat]) - 1
-		if int(study_left[seat]) > 0:
-			continue
-		var id := str(study_id[seat])
-		study_id[seat] = ""
-		study_left[seat] = 0
-		studied[seat][id] = true
-		if id == "masonry":
-			for structure in structures:
-				if int(structure["owner"]) != seat or float(structure["hp"]) <= 0.0:
-					continue
-				structure["max_hp"] = float(structure["max_hp"]) * 1.2
-				structure["hp"] = float(structure["hp"]) * 1.2
-		say("%s finishes %s" % [Catalog.SEAT_NAME[seat], Catalog.TECHS[id]["name"]])
+func _grant_tech(seat: int, id: String) -> void:
+	if _knows(seat,id): return
+	studied[seat][id] = true
+	if id == "masonry":
+		for site in structures:
+			if site.owner == seat and site.hp > 0:
+				site.max_hp *= 1.2
+				site.hp *= 1.2
+
+func _unlock_building(site: Dictionary, restoring := false) -> void:
+	var seat: int = site.owner
+	var proto: String = site.proto
+	if seat < 0 or site.hp <= 0 or not site.built or not Catalog.BUILDING_TECH.has(proto): return
+	var tier := Catalog.TECH_PATH.find(proto) + 1
+	var first: bool = tier > tech_tier[seat] if tier > 0 else not _knows(seat,Catalog.BUILDING_TECH[proto].grants[0])
+	if not first: return
+	# Pre-tier saves may already own a later facility. Credit the intervening levels.
+	if tier > 0:
+		for i in range(tech_tier[seat],tier):
+			for id in Catalog.BUILDING_TECH[Catalog.TECH_PATH[i]].grants:
+				_grant_tech(seat,id)
+		tech_tier[seat] = tier
+	else:
+		for id in Catalog.BUILDING_TECH[proto].grants:
+			_grant_tech(seat,id)
+	if not restoring and seat == 0:
+		say("%s · %s" % [Catalog.BUILDINGS[proto].name,Catalog.tech_unlock(proto,kingdoms[seat])])
 
 func _farm_food(seat: int, workers: int) -> int:
 	var each := Catalog.PEASANT_FARM_FOOD
@@ -882,7 +868,6 @@ func _ai_spot(seat: int, proto: String) -> Vector2i:
 					obstructs = true
 					break
 			if obstructs: continue
-		if _build_site_reason(seat, proto, cell, network) != "": continue
 		var score := absi(cell.x-Catalog.CENTER)+absi(cell.y-Catalog.CENTER)
 		if survival:
 			var keep: Vector2i = Catalog.CORNERS[seat]
@@ -892,7 +877,7 @@ func _ai_spot(seat: int, proto: String) -> Vector2i:
 				post += Vector2i(forward.x,-forward.y)*(3 if tower_count%2==0 else -3)
 			else: post = keep-forward*3
 			score = cell.distance_squared_to(post)
-		if score < best_score:
+		if score < best_score and _build_site_reason(seat, proto, cell, network).is_empty():
 			best_score = score
 			best = cell
 	return best
@@ -2641,6 +2626,40 @@ func _peasants_can_reach(seat: int, area: Rect2i) -> bool:
 				return true
 	return false
 
+# Workers can be standing behind the footprint of the next building. Check
+# that at least one worker retains an exit to an already reachable gate.
+func _cuts_off_crew(seat: int, area: Rect2i) -> bool:
+	var reach := _peasant_reach_map(seat)
+	var exits: Array[Vector2i] = []
+	for gate in structures:
+		if gate.owner!=seat or gate.proto!="gate" or not gate.built or gate.hp<=0: continue
+		var exit := Vector2i(gate.x,gate.y)
+		if reach.has(exit): exits.append(exit)
+	if exits.is_empty(): return false
+	var crew := _peasant_starts(seat)
+	var grid: AStarGrid2D = tactical_grids["militia"]
+	var blocked: Array[Vector2i] = []
+	for x in range(area.position.x, area.end.x):
+		for y in range(area.position.y, area.end.y):
+			var cell := Vector2i(x,y)
+			if grid.is_point_solid(cell): continue
+			grid.set_point_solid(cell)
+			blocked.append(cell)
+	var trapped := true
+	for origin in crew:
+		# Test the nearest actual work spot if the new site covers the worker.
+		if area.has_point(origin):
+			var route := _job_route({"x":origin.x,"y":origin.y},{"footprint":area,"x":area.position.x,"y":area.position.y},{})
+			if route.is_empty(): continue
+			origin = route.back()
+		for exit in exits:
+			if not grid.get_id_path(origin,exit).is_empty():
+				trapped = false
+				break
+		if not trapped: break
+	for cell in blocked: grid.set_point_solid(cell,false)
+	return trapped
+
 func _pave_link(seat: int, area: Rect2i) -> Array[Vector2i]:
 	var dist := _distances_from_city(seat, ROAD_LINK)
 	var goal := Vector2i(-1, -1)
@@ -3372,9 +3391,7 @@ func _raise_sites() -> void:
 		var rate:=construction_speed(mini(present,job_capacity(structure))) if survival else float(present)
 		structure["hp"] = minf(full, float(structure["hp"]) + rate * full / float(_build_seconds(str(structure["proto"]), int(structure["owner"]))))
 		if float(structure["hp"]) >= full:
-			structure["hp"] = full
-			structure["built"] = true
-			Town.finish(self,structure)
+			_complete_site(structure)
 			say("%s finished" % Catalog.BUILDINGS[str(structure["proto"])]["name"])
 
 func _reset_fog() -> void:
@@ -3480,15 +3497,19 @@ func _paint_sight(cx: int, cy: int, radius: float) -> void:
 func remembered(structure_id: int) -> bool:
 	return fog_seen.has(structure_id)
 
+func _complete_site(site: Dictionary) -> void:
+	site.built = true
+	site.hp = site.max_hp
+	Town.finish(self,site)
+	_unlock_building(site)
+
 func finish_sites(seat: int = -1) -> void:
 	for structure in structures:
 		if seat >= 0 and int(structure["owner"]) != seat:
 			continue
-		if bool(structure.get("built", true)):
+		if structure.hp<=0 or bool(structure.get("built", true)):
 			continue
-		structure["built"] = true
-		structure["hp"] = float(structure["max_hp"])
-		Town.finish(self,structure)
+		_complete_site(structure)
 
 func build_reason(seat: int, proto: String, x: int, y: int) -> String:
 	if winner != "": return "This match is over"
@@ -3540,15 +3561,21 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":11, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","report_verified","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","study_id","study_left"]:
+	var result := {"version":12, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","report_verified","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 
 func restore(data: Dictionary) -> void:
 	setup(int(data["seed"]), data["kingdoms"], int(data["traitor"]), bool(data.get("survival", false)))
 	for key in data:
-		if key not in ["version","seed","kingdoms","traitor","survival"]: set(key,data[key])
+		if key not in ["version","seed","kingdoms","traitor","survival","study_id","study_left"]: set(key,data[key])
+	if int(data.get("version",1)) < 12:
+		# Preserve paid research, including an order still on the old timer.
+		var pending: Array = data.get("study_id",[])
+		for seat in range(mini(pending.size(),4)):
+			if pending[seat] != "": _grant_tech(seat,pending[seat])
+		for site in structures: _unlock_building(site,true)
 	if int(data.get("version",1))<10:
 		for actor in actors:
 			actor.cooldown=minf(actor.cooldown,attack_interval(actor.proto,actor.owner,actor.get("enraged",false)))

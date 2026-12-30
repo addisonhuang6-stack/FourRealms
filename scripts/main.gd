@@ -39,7 +39,8 @@ const COMMON_FILE := {
 var game: RefCounted
 var view_seat := 0
 var armed_build := ""
-var speed := 1.0
+const SPEEDS := [1.0, 1.5, 2.0, 4.0]
+var speed := 1.5
 var paused := false
 var motion_accum := 0.0
 var movement_phase := 0
@@ -197,9 +198,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_C,KEY_ESCAPE]: hud.council.close()
 		return
 	if hud.overlay.visible:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE and hud.menu_open:
-			hud.overlay.hide()
-			paused=false
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+			hud.menu_back()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if controls.key(event): return
@@ -210,6 +210,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif selected_id>=0: clear_selection()
 				else: hud.show_menu()
 			KEY_C: hud.council.open()
+			KEY_DELETE, KEY_BACKSPACE: hud._dismantle()
 			KEY_COMMA,KEY_PERIOD: turn_gate(-1 if event.keycode==KEY_COMMA else 1)
 			KEY_J: controls.follow_id=-1; next_invader()
 			KEY_PAUSE,KEY_QUOTELEFT: toggle_pause()
@@ -225,7 +226,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
 				if armed_build == "wall": wall_start = ground_cell(event.position)
-				elif armed_build!="": place_build(event.position)
+				elif armed_build!="": place_build(event.position,event.shift_pressed)
 				else: drag_start = event.position
 			MOUSE_BUTTON_RIGHT:
 				if not armed_build.is_empty(): cancel_build()
@@ -500,13 +501,13 @@ func _set_motion_track(holder: BattleSprite, target: Vector2, id: int) -> void:
 		var projected := Battlefield.project(Vector2(point.x, point.y))
 		holder.motion_track.append(Vector3(projected.x, projected.y, point.z))
 
-func _entity_at(screen: Vector2) -> int:
+func _entity_at(screen: Vector2, structures_only := false) -> int:
 	var point := screen_to_world(screen)
 	var result := -1
 	var depth := -INF
 	for id in bodies:
 		var holder: BattleSprite = bodies[id]
-		if not holder.visible: continue
+		if not holder.visible or (structures_only and holder.actor): continue
 		var box:=holder.pick_rect()
 		var priority:= (1000.0 if holder.actor else 0.0) - point.distance_to(box.get_center()) + holder.position.y*.025
 		var margin := maxf(5.0,6.0/camera.zoom.x) if holder.actor else 3.0
@@ -825,7 +826,7 @@ func arm_build(proto: String) -> void:
 func train_unit(proto: String) -> void:
 	issue("train",{"proto":proto},"%s recruited. Population and upkeep are updated."%Catalog.UNITS[proto]["name"])
 
-func place_build(screen: Vector2) -> void:
+func place_build(screen: Vector2, repeat_plan := false) -> void:
 	var cell =ground_cell(screen)
 	var proto =armed_build
 	if proto=="":return
@@ -836,12 +837,22 @@ func place_build(screen: Vector2) -> void:
 	if reason!="":hud.notify(reason,true);return
 	var request := {"proto":proto,"x":cell.x,"y":cell.y}
 	if game.survival and proto=="gate": request["facing"]=gate_face
-	if proto=="district":
-		issue("build",request,"District Hall started. Its defenses rise when the hall is finished.")
+	var message := "%s placed. Shift-click to place several." % Catalog.BUILDINGS[proto].name
+	if proto == "district":
+		message = "District Hall started. Its defenses rise when the hall is finished."
+	elif repeat_plan:
+		message = "Place another, or right-click to finish."
+	issue("build",request,message)
+	if repeat_plan and proto != "district":
+		preview_key.clear()
+		_update_preview()
+	else:
 		cancel_build()
-		return
-	issue("build",request,"%s placed. Place another, or right-click to cancel."%Catalog.BUILDINGS[proto]["name"])
-	preview_key.clear();_update_preview()
+		var site: Dictionary = game._structure_at(cell.x,cell.y)
+		if not site.is_empty():
+			selected_units.clear()
+			selected_id = site.id
+			_refresh_selection()
 
 func _commit_wall(start: Vector2i, target: Vector2i) -> void:
 	var plan: Array[Dictionary] = game.wall_plan(0, start, target)
@@ -1027,31 +1038,71 @@ func load_game() -> void:
 		hud.notify("Could not open the save file.", true)
 		return
 	var data=file.get_var(false)
-	if not data is Dictionary or not data.has("game"):hud.notify("That save is not in the right format.",true);return
+	if not data is Dictionary or not data.get("game") is Dictionary or not data.game.has_all(["seed","kingdoms","traitor","structures","actors"]) or not data.game.kingdoms is Array or data.game.kingdoms.size()!=4:
+		hud.notify("That save is not in the right format.",true)
+		return
 	clear_match_visuals();game=MatchSim.new();game.restore(data["game"])
 	_build_world()
 	controls.restore(data.get("controls",{}))
+	hud.announced_wave = game.wave
+	hud.announced_tier = game.tech_tier[0]
 	var old_camera: Vector3 = data.get("camera", Vector3(34, 0, 34))
 	camera.position = data.get("camera_2d", Battlefield.project(Vector2(old_camera.x, old_camera.z) / 4.0))
 	camera.zoom = Vector2.ONE * clampf(float(data.get("zoom_2d", 21.0 / float(data.get("zoom", 21.0)))), .24, 2.1)
 	camera.force_update_scroll()
-	speed=data.get("speed",1);paused=true;motion_accum=0;result_shown=false;view_seat=0;selected_id=-1
+	speed = data.get("speed",1.0) if data.get("speed",1.0) in SPEEDS else 1.0
+	paused = true
 	movement_phase = clampi(int(data.get("movement_phase", 0)), 0, MOVEMENT_STEPS_PER_SECOND - 1)
-	hud.overlay.visible=false;hud.map.setup(self);hud.show_tab("civil");_sync();hud.notify("Loaded. The match is paused. Press the backtick key to continue.")
+	hud.overlay.hide()
+	hud.map.setup(self)
+	hud.show_tab("civil")
+	_sync()
+	hud.refresh()
+	hud.notify("Loaded. The match is paused. Press the backtick key to continue.")
 
 func clear_match_visuals() -> void:
+	# Do not refresh UI with a mix of old game state and new world references.
 	faded_sites.clear()
-	clear_selection()
-	cancel_build();bodies.clear()
-	if is_instance_valid(world):remove_child(world);world.queue_free()
+	selected_units.clear()
+	selected_id = -1
+	drag_start = Vector2.INF
+	if is_instance_valid(selection_box): selection_box.hide()
+	armed_build = ""
+	wall_start = Vector2i(-1,-1)
+	hover_reason = ""
+	preview_key.clear()
+	build_sites_key.clear()
+	preview_accum = 0.0
+	gate_face = 3
+	hunt_index = 0
+	view_seat = 0
+	motion_accum = 0.0
+	movement_phase = 0
+	result_shown = false
+	bodies.clear()
+	hud.reset_match()
+	if is_instance_valid(world):
+		remove_child(world)
+		world.queue_free()
+
+func restart_match() -> void:
+	_start_world(game.seed_value, game.kingdoms.duplicate(), game.traitor, game.survival)
+	hud.enter_match()
 
 func new_match(seed: int,kingdom: String,random_role: bool, as_traitor: bool = false) -> void:
-	clear_match_visuals()
 	var rng =RandomNumberGenerator.new();rng.seed=seed
 	var pool: Array=["frank","byzantine","arab","persian","sengoku","ming"];pool.erase(kingdom)
 	var list: Array=[kingdom]
 	for i in range(3):
 		var index =rng.randi_range(0,pool.size()-1);list.append(pool.pop_at(index))
-	game=MatchSim.new();game.setup(seed,list,0 if as_traitor else rng.randi_range(0 if random_role else 1,3),true)
-	view_seat=0;selected_id=-1;motion_accum=0;movement_phase=0;result_shown=false
-	_build_world();_focus_keep(0);hud.map.setup(self);hud.show_tab("civil");_sync()
+	_start_world(seed,list,0 if as_traitor else rng.randi_range(0 if random_role else 1,3),true)
+
+func _start_world(seed: int, roster: Array, traitor: int, survival: bool) -> void:
+	clear_match_visuals()
+	game = MatchSim.new()
+	game.setup(seed, roster, traitor, survival)
+	_build_world()
+	_focus_keep(0)
+	hud.map.setup(self)
+	hud.show_tab("civil")
+	_sync()

@@ -152,6 +152,8 @@ static func sale_reason(g,site: Dictionary) -> String:
 	if site.built and cap>0:
 		if site.proto=="house" and g.kingdoms[seat]=="sengoku": cap+=2
 		if g.pop_cap(seat)-cap<g.pop_used(seat): return "Build more housing before demolition."
+	var wait := 0
 	for part in sale_parts(g,site):
-		if g.tick-part.get("hurt_at",-REPAIR_WAIT)<REPAIR_WAIT: return "Wait 8s after the last hit."
+		wait = maxi(wait, REPAIR_WAIT + int(part.get("hurt_at",-REPAIR_WAIT)) - g.tick)
+	if wait > 0: return "Under attack · wait %ds to sell." % wait
 	return ""

@@ -9,7 +9,11 @@ var preview_country:=""
 var surfaces: Array[PanelContainer]=[]
 var chip_plates:Array[PanelContainer]=[]
 var command_panel := PanelContainer.new()
-var menu_open := false
+const FrontMenu = preload("res://scripts/front_menu.gd")
+var backdrop := TextureRect.new()
+var page := ""
+var was_paused := false
+var menu_status := Label.new()
 var command_paused := false
 var mode_buttons := {}
 var group_strip := HBoxContainer.new()
@@ -38,6 +42,11 @@ var resource_values: Array[Label] = []
 var strip_values: Array[Label] = []
 var strip_rates: Array[Label] = []
 var study_label: Label
+var prompt := Label.new()
+var prompt_until := 0
+var announced_tier := 0
+var announced_wave := 0
+var quiet_until := 0
 var selected_commands: HBoxContainer
 var staffing: HBoxContainer
 var cancel_button: Button
@@ -119,6 +128,18 @@ func _ready() -> void:
 	build_left()
 	build_bottom()
 	build_overlay()
+	add_child(prompt)
+	prompt.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	prompt.offset_left = -292
+	prompt.offset_right = 292
+	prompt.offset_top = 111
+	prompt.offset_bottom = 151
+	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prompt.add_theme_font_size_override("font_size",17)
+	prompt.add_theme_stylebox_override("normal",style(Color("0c1628"),7))
+	prompt.hide()
 	cost_hint.add_theme_stylebox_override("normal",style(Color("141d25"),9))
 	cost_hint.add_theme_color_override("font_color",GOLD)
 	cost_hint.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -136,13 +157,14 @@ func _ready() -> void:
 	command_panel.add_theme_stylebox_override("panel",style(Color("141d25"),22))
 	council.setup(self)
 	apply_country("frank")
-	show_start()
+	show_title()
 	refresh()
 
 func apply_country(country:String)->void:
 	skin.set_country(country)
 	skin.apply_theme(theme)
 	for p in surfaces:
+		if p.get_meta("plain",false): continue
 		var margin:=int(p.get_meta("margin",12))
 		p.add_theme_stylebox_override("panel",skin.plate(margin))
 		skin.decorate(p)
@@ -201,9 +223,10 @@ func build_top() -> void:
 	panel_top.add_child(row)
 	pause_button = button("Pause   `", host.toggle_pause)
 	row.add_child(pause_button)
-	for pace in [1, 2, 4]:
-		var pace_button := button("%d×" % pace, func(): host.speed = float(pace); host.paused = false)
-		pace_button.custom_minimum_size.x = 43
+	row.add_theme_constant_override("separation",4)
+	for pace in host.SPEEDS:
+		var pace_button := button("%s×" % str(pace).trim_suffix(".0"), func(): host.speed = float(pace); host.paused = false)
+		pace_button.custom_minimum_size.x = 40
 		row.add_child(pace_button)
 		speed_buttons.append(pace_button)
 	row.add_child(button("Menu", show_menu))
@@ -626,6 +649,7 @@ func build_bottom() -> void:
 	staffing.get_child(0).tooltip_text = "Send an idle worker or transfer the nearest automatic gatherer."
 	staffing.get_child(1).tooltip_text = "Leave one worker idle here. Select them and press A to resume automatic work."
 	demolition=button("Dismantle",_dismantle)
+	demolition.custom_minimum_size.x = 154
 	staffing.add_child(demolition)
 	add_child(gate_dial)
 	gate_dial.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -680,6 +704,12 @@ func build_bottom() -> void:
 func _dismantle() -> void:
 	var site: Dictionary=host.entity(host.selected_id)
 	if site.is_empty() or not demolition.is_visible_in_tree(): return
+	var reason := Town.sale_reason(host.game,site)
+	if not reason.is_empty():
+		pending_id = -1
+		notify(reason,true)
+		refresh()
+		return
 	if pending_id!=host.selected_id or Time.get_ticks_msec()>confirm_until:
 		pending_id=host.selected_id
 		confirm_until=Time.get_ticks_msec()+4000
@@ -690,7 +720,7 @@ func _dismantle() -> void:
 	host.issue("demolish",{"id":site.id},"Dismantled · %d gold returned." % Town.reclaim(site))
 	if host.entity(site.id).is_empty(): host.clear_selection()
 
-func _town_controls(g, site: Dictionary) -> void:
+func _town_controls(g, site: Dictionary, show_workers: bool) -> void:
 	var own: bool = g.survival and host.view_seat==0 and host.armed_build.is_empty() and site.get("owner")==0 and site.get("kind")=="structure" and site.get("hp",0)>0
 	if own and site.proto=="tower" and site.built:
 		var stats: Dictionary=g.tower_stats(0,Vector2i(site.x,site.y))
@@ -703,22 +733,37 @@ func _town_controls(g, site: Dictionary) -> void:
 		gate_dial.sync(face,host._sprite("facing-%s-%d"%[host.Catalog.MAJOR[g.kingdoms[0]],face]))
 		if turn and site.built:
 			selection_label.text = "Gate · %s · %d / %d HP\nPick an arrow or press , / . to rotate." % [Town.FACES[face],site.hp,site.max_hp]
-	for i in range(2): staffing.get_child(i).visible=staffing.visible
+	for i in range(2): staffing.get_child(i).visible=show_workers
 	demolition.visible = own and site.proto!="keep"
-	staffing.visible = staffing.visible or demolition.visible
+	staffing.visible = show_workers or demolition.visible
 	if not demolition.visible or pending_id!=host.selected_id or Time.get_ticks_msec()>confirm_until:
 		pending_id=-1
 	if demolition.visible:
-		demolition.text = "Confirm" if pending_id>=0 else "Dismantle"
+		var reason := Town.sale_reason(g,site)
+		if not reason.is_empty(): pending_id = -1
+		demolition.text = "Confirm" if pending_id>=0 else "Dismantle  Del"
 		demolition.modulate = RED if pending_id>=0 else Color.WHITE
 		demolition.tooltip_text = ("Remove hall and its perimeter. " if site.proto=="district" else "Remove %s. " % host.Catalog.BUILDINGS[site.proto].name) + "Refund %d gold." % Town.reclaim(site)
+
+		if not reason.is_empty():
+			demolition.tooltip_text = reason
+		if pending_id >= 0:
+			selection_label.text = "%s\nConfirm removal within %ds · click again or press Delete" % [demolition.tooltip_text,ceili((confirm_until-Time.get_ticks_msec())/1000.0)]
+		elif not reason.is_empty():
+			selection_label.text += " · " + reason
+
+# A button may still be emitting pressed while its page is replaced.
+func _empty(container: Control) -> void:
+	for child in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
 
 func show_tab(id: String) -> void:
 	if current_tab != id and not host.armed_build.is_empty():
 		host.cancel_build()
 	current_tab=id
 	if card_box==null:return
-	for c in card_box.get_children():c.free()
+	_empty(card_box)
 	cards.clear()
 	for key in tab_buttons:
 		var tab_button: Button = tab_buttons[key]
@@ -745,14 +790,8 @@ func show_tab(id: String) -> void:
 		if id in ["soldiers","bows"] and "archer" in ids:
 			ids.erase("archer")
 			ids.insert(0,"archer")
-	var hidden_buildings := {"store": true, "smith": true, "siege": true, "dock": true}
-	var hidden_units := {"sapper": true, "sig-persian-ballista": true}
 	for proto in ids:
 		if proto=="district" and not host.game.survival: continue
-		if host.game.survival and building_tab and hidden_buildings.has(str(proto)):
-			continue
-		if host.game.survival and not building_tab and hidden_units.has(str(proto)):
-			continue
 		if host.game.survival and str(proto) in host.Catalog.UNITS and host.Catalog.has_tag(str(proto), "navy"):
 			continue
 		var is_build: bool = building_tab or (id == "navy" and proto == "dock")
@@ -835,6 +874,9 @@ func card_icon(proto: String, is_building: bool) -> Texture2D:
 func describe_build(proto: String) -> String:
 	var g = host.game
 	var seat: int = host.view_seat
+	var tier: int = host.Catalog.TECH_PATH.find(proto)+1
+	if tier > 0:
+		return "T%d · %s" % [tier,host.Catalog.tech_unlock(proto,g.kingdoms[seat])]
 	if g.survival:
 		var rank: int = g.campaign.ranks[1] if seat == 0 else 0
 		match proto:
@@ -852,85 +894,75 @@ func describe_build(proto: String) -> String:
 				return "%d damage / %ds · range %.1f" % [stats.damage,stats.period,stats.reach]
 	return {"house":"Pop cap +6","farm":"+12 food a minute, +6 per peasant · grass","gold":"+%d gold a minute, +6 per peasant"%(22 if host.game.kingdoms[host.view_seat]=="arab" else 18),"silver":"4 ore a minute, +2 per peasant · a cart turns it into silver","market":"+8 gold a minute","barracks":"Train spears, silver guards, and your infantry","range":"Train archers and wardens","stable":"Train cavalry","siege":"Train silver siege · required to break the Hell gate","tower":"7 damage / 3 sec · range 4.5","wall":"Palisade. A peasant walks over and raises it","corner":"Stone pier where palisades meet","gate":"Stone gatehouse","dock":"Build on the shore · train ships","smith":"Smith workshop","store":"Storehouse"}.get(proto,"")
 
-func _start_study(id: String) -> void:
-	host.issue("research", {"id": id}, "Study started.")
-
 func _fill_tech() -> void:
-	for branch in host.Catalog.TECH_BRANCHES:
-		card_box.add_child(label(str(branch["title"]), 15, GOLD))
-		for tech_id in branch["ids"]:
-			var picked := str(tech_id)
-			var spec: Dictionary = host.Catalog.TECHS[picked]
-			var card := button("", _start_study.bind(picked))
-			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			card.custom_minimum_size.y = 52
-			card.clip_text = true
+	for path in [host.Catalog.TECH_PATH,host.Catalog.TECH_BRANCHES]:
+		card_box.add_child(label("Build to advance   ·   Click to place" if path == host.Catalog.TECH_PATH else "Independent branches",14,GOLD))
+		for proto in path:
+			var tier: int = host.Catalog.TECH_PATH.find(proto)+1
+			var card := button("",host.arm_build.bind(proto))
+			card.custom_minimum_size.y = 61
 			card_box.add_child(card)
+			var row := HBoxContainer.new()
+			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(row)
+			row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			row.offset_left = 8
+			row.offset_right = -8
+			var icon := TextureRect.new()
+			icon.texture = card_icon(proto,true)
+			icon.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.custom_minimum_size.x = 48
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(icon)
 			var details := VBoxContainer.new()
 			details.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			details.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			details.offset_left = 10
-			details.offset_right = -8
-			details.add_theme_constant_override("separation", 1)
-			card.add_child(details)
-			var title_row := HBoxContainer.new()
-			title_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			details.add_child(title_row)
-			var prefix := "↳ " if str(spec["need"]) != "" else ""
-			var name_label := label(prefix + str(spec["name"]), 15)
-			name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			title_row.add_child(name_label)
-			var price := label("", 13, GOLD)
-			title_row.add_child(price)
-			var description := label("", 12, MUTED)
-			description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			details.add_child(description)
-			cards.append({"tech": picked, "button": card, "price": price, "description": description, "name": name_label})
+			details.size_flags_horizontal = SIZE_EXPAND_FILL
+			details.alignment = BoxContainer.ALIGNMENT_CENTER
+			details.add_theme_constant_override("separation",0)
+			row.add_child(details)
+			var top := HBoxContainer.new()
+			top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			details.add_child(top)
+			var title := label(("T%d   " % tier if tier else "") + host.Catalog.BUILDINGS[proto].name,15)
+			title.size_flags_horizontal = SIZE_EXPAND_FILL
+			top.add_child(title)
+			var state := label("",13,GOLD)
+			top.add_child(state)
+			var detail := label(host.Catalog.tech_unlock(proto,host.game.kingdoms[host.view_seat]),13,INK)
+			details.add_child(detail)
+			cards.append({"proto":proto,"button":card,"price":state,"tier":tier,"building":true})
 	_refresh_tech()
 
-func _tech_price(spec: Dictionary) -> String:
-	var parts: PackedStringArray = []
-	if int(spec["food"]) > 0:
-		parts.append("%d food" % int(spec["food"]))
-	if int(spec["gold"]) > 0:
-		parts.append("%d gold" % int(spec["gold"]))
-	if int(spec["silver"]) > 0:
-		parts.append("%d silver" % int(spec["silver"]))
-	return " · ".join(parts)
-
 func _refresh_tech() -> void:
-	var seat: int = host.view_seat
 	var g = host.game
+	var seat: int = host.view_seat
+	var sites := {}
+	for site in g.structures:
+		if site.owner==seat and site.hp>0 and (site.built or not sites.has(site.proto)): sites[site.proto]=site
 	for item in cards:
-		var id := str(item["tech"])
-		var spec: Dictionary = host.Catalog.TECHS[id]
-		var button_node: Button = item["button"]
-		var known: bool = g._knows(seat, id)
-		var underway: bool = str(g.study_id[seat]) == id
-		var reason := ""
-		if seat != 0:
-			reason = "Watching · press H to return to your kingdom"
-		elif not known and not underway:
-			reason = g.research_reason(seat, id)
-		var description := str(spec["text"])
-		if g.survival:
-			match id:
-				"wheelbarrow": description="Faster peasants. +6 food per farmhand or +6 gold per gold miner each minute."
-				"horse_collar": description="Each farm grows +12 food a minute."
-				"heavy_plow": description="Each farm grows +18 more food a minute."
-		var detail := description
-		if known:
-			detail = "Studied. " + detail
-		elif underway:
-			detail = "Studying · %d sec. %s" % [int(g.study_left[seat]), detail]
-		elif not reason.is_empty():
-			detail = reason
-		item["price"].text = "Done" if known else _tech_price(spec)
-		item["description"].text = detail
-		item["description"].modulate = GOLD if not reason.is_empty() and not known else Color.WHITE
-		button_node.disabled = known or underway or not reason.is_empty()
-		button_node.modulate = TEAL if known else (GOLD if underway else Color.WHITE)
-		button_node.tooltip_text = description
+		var proto: String = item.proto
+		var spec: Dictionary = host.Catalog.BUILDINGS[proto]
+		var bonus: Dictionary = host.Catalog.BUILDING_TECH[proto]
+		var known: bool = g.tech_tier[seat]>=item.tier if item.tier else g._knows(seat,bonus.grants[0])
+		var reason: String = g.tech_reason(seat,proto)
+		var site: Dictionary = sites.get(proto,{})
+		var active := not site.is_empty()
+		var finished: bool = site.get("built",false)
+		var price: String = host._cost(spec.gold,spec.silver)
+		var state := price if spec.silver==0 else "%d G  %d S" % [spec.gold,spec.silver]
+		if finished: state = "Complete"
+		elif active: state = "%d%% built" % int(100*g.site_progress(site))
+		elif known: state = "Rebuild"
+		elif not reason.is_empty(): state = "Locked"
+		var affordable: bool = g.gold[seat]>=spec.gold and g.silver[seat]>=spec.silver
+		item.price.text = state
+		item.price.add_theme_color_override("font_color", RED if not active and not affordable and reason.is_empty() else GOLD)
+		item.button.disabled = seat!=0 or active or not reason.is_empty() or not affordable or g.fallen[seat] or g.exiled[seat]
+		item.button.modulate = TEAL if finished else (GOLD if active or host.armed_build==proto else Color.WHITE)
+		item.button.tooltip_text = "%s   %s\n%s\n%s" % [spec.name,price,bonus.effect,
+			reason if reason else ("Technology retained after demolition." if known else "Automatic on completion. No extra cost.")]
 
 func refresh_cards() -> void:
 	if current_tab == "tech":
@@ -971,6 +1003,7 @@ func refresh_cards() -> void:
 		elif host.game.exiled[seat]:reason="Kingdom is exiled"
 		elif proto=="district" and host.game.wave<Town.DISTRICT_WAVE:reason="9×9 walled town · opens on wave 5"
 		elif not item["building"]:reason=host.game.train_reason(seat,proto)
+		elif not host.game.tech_reason(seat,proto).is_empty():reason=host.game.tech_reason(seat,proto)
 		elif host.game.gold[seat]<cost.x or host.game.silver[seat]<cost.y:reason="Not enough resources"
 		b.text = "%s   %s\n%s" % [spec["name"], price_text, detail if reason.is_empty() else reason]
 		b.disabled = not reason.is_empty()
@@ -984,11 +1017,49 @@ func refresh_cards() -> void:
 		if item["building"] and host.game._knows(seat,"masonry"): hp *= 1.2
 		if item["building"] and seat == 0 and host.game.campaign.ranks[1] >= 2 and proto in S.PARAPETS: hp *= 1.4
 		b.tooltip_text="%s\nHealth %d\n%s"%[spec["name"],hp,detail]
+		if item.building and host.Catalog.BUILDING_TECH.has(proto):
+			b.tooltip_text+="\n"+host.Catalog.BUILDING_TECH[proto].effect+"\nAutomatic on completion."
 		if cadence>0:
-			b.tooltip_text+="\n%s · upkeep %d gold/min\nOne attack every %.1f seconds · %.1f DPS\nIncludes weapon research. Field and target bonuses vary."%[facility,spec.upkeep,cadence,attack/cadence]
+			b.tooltip_text+="\n%s · upkeep %d gold/min\nOne attack every %.1f seconds · %.1f DPS\nIncludes technology bonuses. Field and target bonuses vary."%[facility,spec.upkeep,cadence,attack/cadence]
 			if not host.game.survival:b.tooltip_text+="\nCan damage Hell fortifications" if spec.silver_damage else "\nCannot pierce Hell fortifications"
 
+func announce(text: String, color: Color, duration := 4000) -> void:
+	prompt.text = text
+	prompt.add_theme_color_override("font_color",color)
+	prompt_until = Time.get_ticks_msec()+duration
+	prompt.show()
+
+func attack_alert() -> void:
+	var now := Time.get_ticks_msec()
+	if now < quiet_until: return
+	quiet_until = now + 12000
+	announce("Under attack    ·    Space jumps to the fight",RED,3200)
+
+func _refresh_prompt(g) -> void:
+	if g.tech_tier[0] > announced_tier:
+		announced_tier = g.tech_tier[0]
+		var proto: String = host.Catalog.TECH_PATH[announced_tier-1]
+		announce("Tier %d unlocked    ·    %s" % [announced_tier,host.Catalog.tech_unlock(proto,g.kingdoms[0])],TEAL)
+	elif g.survival and g.wave > announced_wave:
+		announced_wave = g.wave
+		announce("Wave %02d is on the march    ·    P selects your army" % g.wave,GOLD,3400)
+	elif Time.get_ticks_msec() >= prompt_until:
+		prompt.hide()
+		if g.survival and g.wave == 0 and host.armed_build.is_empty() and host.selected_id<0 and host.controls.mode.is_empty():
+			if g.traitor == 0 and g.reported_size < 0:
+				announce("Traitor    ·    Send a report from the dispatch panel",GOLD,0)
+			elif S.points(g)>0:
+				announce("Protect your keep    ·    Press C to choose a strategy",GOLD,0)
+			elif not g._count_actors(0,"archer"):
+				announce("Prepare your gate    ·    Press E and recruit an Archer",GOLD,0)
+			elif not g._has_building(0,"barracks"):
+				announce("Advance to Tier 1    ·    Press V and place a Barracks",GOLD,0)
+
 func notify(text: String, bad: bool = false) -> void:
+	if overlay.visible:
+		menu_status.text = text
+		menu_status.add_theme_color_override("font_color",RED if bad else TEAL)
+		menu_status.show()
 	status_text=text;status_until=Time.get_ticks_msec()/1000.0+5
 	message_label.add_theme_color_override("font_color",RED if bad else TEAL)
 	message_label.text=text
@@ -1018,6 +1089,7 @@ func _update_cost_hint() -> void:
 		cost_hint.position=(mouse+Vector2(18,20)).clamp(Vector2.ZERO,size-cost_hint.size)
 
 func _process(delta: float) -> void:
+	if backdrop.visible: return
 	if cost_hint.visible and cursor_pos.is_finite():
 		if modal_scrim.visible or get_viewport().gui_get_hovered_control()!=null: cost_hint.hide()
 		else: cost_hint.position=(cursor_pos+Vector2(18,20)).clamp(Vector2.ZERO,size-cost_hint.size)
@@ -1100,14 +1172,13 @@ func refresh() -> void:
 		var remaining:int=maxi(0,g.pop_cap(0)-g.pop_used(0))
 		strip_rates[3].text=("%d free  ·  "%remaining if remaining else "Full  ·  ")+("House +8" if g.kingdoms[0]=="sengoku" else "House +6")
 		strip_values[3].modulate=RED if remaining==0 else Color.WHITE
-	var studied_count := 0
-	for tech_id in host.Catalog.TECHS:
-		if g._knows(0, str(tech_id)):
-			studied_count += 1
-	if str(g.study_id[0]) != "":
-		study_label.text = "Studying %s · %d sec" % [host.Catalog.TECHS[str(g.study_id[0])]["name"], int(g.study_left[0])]
-	else:
-		study_label.text = "Tech  V · %d / %d studied" % [studied_count, host.Catalog.TECHS.size()]
+	var next_building: String = g.next_tech(0)
+	var tech_status := "All tiers reached"
+	if not next_building.is_empty():
+		var building_name: String = host.Catalog.BUILDINGS[next_building].name
+		tech_status = ("Building " if g._has_building(0,next_building) else "Next   ") + building_name
+	study_label.text = "Tech V   ·   Tier %d / %d   ·   %s" % [g.tech_tier[0],host.Catalog.TECH_PATH.size(),tech_status]
+	_refresh_prompt(g)
 	economy_label.text = "Net / min    %+d gold   %+d food   +%d ore\nUpkeep in %ds    %d gold  ·  %d food" % [
 		gold_rate,food_rate,g.income_ore_total(0),60-int(g.tick)%60,upkeep,food_eat]
 	economy_label.tooltip_text="Harvest every %ds"%g.harvest_period()+ore_cargo
@@ -1120,7 +1191,7 @@ func refresh() -> void:
 		time_label.text = "%s · %02d:%02d" % [wave_text, left / 60, left % 60]
 	time_label.modulate = RED if left < (60 if g.survival else 180) else Color.WHITE
 	pause_button.text="Resume   `" if host.paused else "Pause   `"
-	for i in range(speed_buttons.size()):speed_buttons[i].modulate=TEAL if int(host.speed)==[1,2,4][i] else Color.WHITE
+	for i in range(speed_buttons.size()):speed_buttons[i].modulate=TEAL if host.speed==host.SPEEDS[i] else Color.WHITE
 	if seat==0:
 		var doctrine:Dictionary={"frank":"Cavalry sorties","byzantine":"Greek fire","arab":"Rich mines","persian":"Elite infantry","sengoku":"Extra housing","ming":"Reinforced walls"}
 		faction_label.text=host.Catalog.SEAT_NAME[seat]+"  ·  "+doctrine[skin.country]
@@ -1197,7 +1268,7 @@ func refresh() -> void:
 		country_buttons[i].modulate=RED if g.fallen[i] else (MiniMap.SEATS[i] if i==seat else Color.WHITE)
 	var inspected: Dictionary = host.entity(host.selected_id)
 	selected_commands.visible = host.armed_build.is_empty() and inspected.get("kind") == "actor" and inspected.get("owner") == 0 and host.view_seat == 0
-	staffing.hide()
+	var show_workers := false
 	var labor: bool = host.workers_selected()
 	selected_commands.get_child(1).visible=not labor
 	selected_commands.get_child(2).visible=not labor
@@ -1240,7 +1311,7 @@ func refresh() -> void:
 		if labor: selection_label.text += "\nRight-click a farm, mine or site · A for auto"
 		elif fighters > 0: selection_label.text += "\n%d/%d ready" % [ready, fighters]
 	elif host.armed_build!="":
-		var controls := "Left-click or drag · right-click or Esc cancels" if host.armed_build == "wall" else "Left-click places, right-click or Esc cancels"
+		var controls := "Left-click or drag · right-click or Esc cancels" if host.armed_build == "wall" else "Click places · Shift repeats · right-click cancels"
 		selection_label.text = "%s\n%s · %s" % [build_preview if not build_preview.is_empty() else host.Catalog.BUILDINGS[host.armed_build]["name"], host.hover_reason if host.hover_reason != "" else "Green tiles can be built on", controls]
 	else:
 		var selected: Dictionary=host.entity(host.selected_id)
@@ -1265,10 +1336,13 @@ func refresh() -> void:
 					if worker.hp <= 0 or worker.aboard != 0 or worker.get("job_id", -1) != selected.id: continue
 					if worker.get("working", false): present += 1
 					else: inbound += 1
-				staffing.visible = seat == 0
+				show_workers = seat == 0
 				staffing.get_child(0).disabled = present + inbound >= g.job_capacity(selected)
 				staffing.get_child(1).disabled = present + inbound == 0
 				var output := "%d%% · ×%.1f speed" % [int(100*g.site_progress(selected)),g.construction_speed(present) if g.survival else float(present)]
+				if present==0 and not selected.built:
+					var task := "Workers on the way" if inbound>0 else ("Paused" if host.paused else "Waiting for crew · I selects a worker")
+					output = "%d%% · %s" % [int(100*g.site_progress(selected)),task]
 				if selected.built:
 					match selected.proto:
 						"farm": output = "+%d food / min" % (g._farm_food(0, present)*g.production_scale())
@@ -1277,13 +1351,14 @@ func refresh() -> void:
 				selection_label.text = "%s · %s\n%d/%d working · %d on the way" % [spec.name, output, present, g.job_capacity(selected), inbound]
 		if selected.get("owner")==0 and selected.get("built",false) and selected.proto in ["keep","range","barracks","stable","siege"]:
 			selection_label.text+=" · Right-click to rally"
-	_town_controls(g,inspected)
+	_town_controls(g,inspected,show_workers)
 	if inspected.get("owner") == 0 and inspected.get("built",false) and inspected.hp < inspected.max_hp:
 		var rate: int = g.repair_rate(inspected)
 		if rate > 0:
 			selection_label.text += " · +%d HP/s · %s" % [rate,"2 gold/s" if inspected.get("paid_repair",false) else "Auto"]
 		elif g.survival and not g.fallen[0] and inspected.proto in S.DEFENSES and inspected.has("hurt_at"):
 			selection_label.text += " · Auto repair in %ds" % (Town.REPAIR_WAIT - g.tick + int(inspected.hurt_at))
+	if inspected.get("proto")=="keep" and inspected.get("owner")==0: selection_label.text+=" · Permanent"
 	if not host.controls.mode.is_empty(): selection_label.text=host.controls.HINTS[host.controls.mode]+" · Esc cancels"
 	if Time.get_ticks_msec()/1000.0>status_until:message_label.text="K repair · L sell · Space alert · Tab commands · F5 save · F9 load"
 	var logs: String="\n".join(g.log_lines.slice(maxi(0,g.log_lines.size()-5)))
@@ -1333,8 +1408,9 @@ func refresh_survival(g: RefCounted) -> void:
 	elif not g._has_building(0, "barracks"):
 		objective_label.text = "Build a barracks\nTrain spearmen before the waves get thicker."
 	else:
-		var tech_tip := "" if g._knows(0, "wheelbarrow") else "V opens Tech. "
-		objective_label.text = "Defend the town\n%s%s" % [tech_tip, allies]
+		var next: String = g.next_tech(0)
+		if next.is_empty(): objective_label.text = "Defend the town\n%s" % allies
+		else: objective_label.text = "V   ·   Finish %s\n%s" % [host.Catalog.BUILDINGS[next].name,host.Catalog.tech_unlock(next,g.kingdoms[0])]
 	wave_label.tooltip_text = "Time until departure. Small 24s · Medium 31s · Massive 38s. Send scouts to verify."
 	if report.is_empty():
 		wave_label.text = "%d left" % incoming
@@ -1348,16 +1424,97 @@ func refresh_survival(g: RefCounted) -> void:
 
 func build_overlay() -> void:
 	modal_scrim=ColorRect.new();modal_scrim.color=Color(0.02,0.04,0.05,.42);modal_scrim.z_index=9;add_child(modal_scrim);modal_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.texture = preload("res://assets/ui/hell-gate-title.png")
+	backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	backdrop.z_index = 9
+	add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay=panel(Control.PRESET_CENTER,-300,-285,300,285)
 	overlay.set_meta("crest",true)
-	overlay.visibility_changed.connect(func():modal_scrim.visible=overlay.visible)
+	overlay.visibility_changed.connect(_overlay_changed)
 	overlay.z_index=10;overlay.set_meta("margin",26)
-	overlay.visibility_changed.connect(func():preview_country="")
 	overlay_box=VBoxContainer.new();overlay.add_child(overlay_box)
+	menu_status.z_index = 11
+	menu_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(menu_status)
+	menu_status.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	menu_status.offset_left = -335
+	menu_status.offset_right = 335
+	menu_status.offset_top = -66
+	menu_status.offset_bottom = -26
+	menu_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_status.add_theme_stylebox_override("normal",style(Color("141d25"),8))
+	menu_status.hide()
 
-func clear_overlay() -> void:
-	for c in overlay_box.get_children():c.free()
-	overlay.visible=true;host.paused=true
+func _overlay_changed() -> void:
+	menu_status.hide()
+	modal_scrim.visible = overlay.visible
+	backdrop.visible = overlay.visible and page in ["title","setup","help"]
+
+func clear_overlay(next_page := "result") -> void:
+	_empty(overlay_box)
+	page = next_page
+	host.paused = true
+	preview_country = ""
+	var title := page=="title"
+	overlay.set_meta("plain",title)
+	overlay_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	overlay_box.add_theme_constant_override("separation",8)
+	overlay.add_theme_stylebox_override("panel",StyleBoxEmpty.new() if title else skin.plate(26))
+	overlay.queue_redraw()
+	var front := page in ["title","setup","help"]
+	overlay.set_anchors_preset(Control.PRESET_CENTER_LEFT if front else Control.PRESET_CENTER)
+	overlay.offset_left = 90 if front else -300
+	overlay.offset_right = (620 if title else 690) if front else 300
+	var half_height := 278 if page == "setup" else (320 if front else (168 if page in ["leave","restart","result"] else 258))
+	overlay.offset_top = -half_height
+	overlay.offset_bottom = half_height
+	if page in ["restart","leave","result"]: overlay_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	overlay.show()
+	_overlay_changed()
+
+func show_title() -> void:
+	clear_overlay("title")
+	FrontMenu.title(self)
+
+func show_help() -> void:
+	clear_overlay("help")
+	FrontMenu.help(self)
+
+func reset_match() -> void:
+	prompt.hide()
+	prompt_until = 0
+	quiet_until = 0
+	announced_tier = 0
+	announced_wave = 0
+	pending_id = -1
+	confirm_until = 0
+	status_until = 0
+	last_log = ""
+	preview_country = ""
+	build_preview = ""
+	last_seat = 0
+	cost_hint.hide()
+	gate_dial.hide()
+	command_panel.hide()
+	council.hide()
+	if atlas != null: atlas.hide()
+
+func enter_match() -> void:
+	overlay.hide()
+	host.paused = false
+	refresh()
+	notify("Choose an estimate to mislead your rivals." if host.game.traitor == 0 else "Press C to choose a strategy and unlock an ability.")
+
+func menu_back() -> void:
+	match page:
+		"setup","help": show_title()
+		"restart","leave": _pause_menu()
+		"pause":
+			overlay.hide()
+			host.paused = was_paused
 
 func show_atlas() -> void:
 	if atlas == null:
@@ -1373,9 +1530,10 @@ func show_atlas() -> void:
 	atlas.show()
 
 func show_start() -> void:
-	menu_open=false
-	clear_overlay();overlay_box.add_child(label("Four Realms: Hell Gate",30,GOLD))
-	overlay_box.add_child(wrapped_label("25 waves   ·   24–38s between waves   ·   20 minute limit", 17, MUTED))
+	clear_overlay("setup")
+	apply_country("frank")
+	overlay_box.add_child(label("New Game",30,GOLD))
+	overlay_box.add_child(wrapped_label("25 waves   ·   Up to 20 game minutes   ·   Change speed anytime", 15, MUTED))
 	overlay_box.add_child(label("Your role", 13, GOLD))
 	var role := OptionButton.new()
 	role.name = "Role"
@@ -1399,12 +1557,16 @@ func show_start() -> void:
 	)
 	var seed_row = HBoxContainer.new();overlay_box.add_child(seed_row);seed_row.add_child(label("Map seed",13,MUTED))
 	var seed_input = SpinBox.new();seed_input.min_value=1;seed_input.max_value=999999;seed_input.value=3;seed_row.add_child(seed_input)
+	seed_row.add_child(label("   Speed",14,GOLD))
+	var pace := OptionButton.new()
+	for factor in host.SPEEDS:
+		pace.add_item(str(factor).trim_suffix(".0")+"×")
+	pace.select(maxi(0,host.SPEEDS.find(host.speed)))
+	seed_row.add_child(pace)
 	var play := button("Start Defense", func():
+		host.speed = host.SPEEDS[pace.selected]
 		host.new_match(int(seed_input.value), ["frank","byzantine","arab","persian","sengoku","ming"][kingdom.selected], false, role.selected == 1)
-		overlay.visible = false
-		host.paused = false
-		refresh()
-		notify("Choose an estimate to mislead your rivals." if host.game.traitor == 0 else "Press C to choose a strategy and unlock an ability.")
+		enter_match()
 	)
 	var choose_role := func(index: int):
 		if index == 0:
@@ -1417,29 +1579,55 @@ func show_start() -> void:
 	choose_role.call(0)
 	play.custom_minimum_size.y = 45
 	var primary := style(Color("4e3b24"), 10)
+	primary.bg_color = Color("a34319")
 	primary.border_color = GOLD
 	play.add_theme_stylebox_override("normal", primary)
+	play.add_theme_stylebox_override("focus",primary)
+	play.add_theme_font_size_override("font_size",18)
 	overlay_box.add_child(play)
 	play.grab_focus()
 	var actions := HBoxContainer.new()
 	overlay_box.add_child(actions)
-	var load_button := button("Continue Last Save", host.load_game)
-	load_button.disabled = not FileAccess.file_exists("user://quick_save.dat")
-	load_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(load_button)
-	var browse := button("Field Atlas", show_atlas)
-	browse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(browse)
-	overlay_box.add_child(wrapped_label("C opens the War Council · Arrow keys pan · wheel zooms\nLeft-click or box-select · right-click moves or attacks · Space jumps to alerts\nH returns to the keep · Tab shows commands · F5 saves · F9 loads",13,MUTED))
+	for item in [button("Main Menu",show_title),button("How to Play",show_help)]:
+		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		actions.add_child(item)
 
 func show_menu() -> void:
-	menu_open=true
-	clear_overlay();overlay_box.add_child(label("Paused",28,GOLD))
-	overlay_box.add_child(button("Resume",func():overlay.visible=false;host.paused=false))
-	overlay_box.add_child(button("Save Match  F5",func():host.save_game()))
-	var load_button = button("Load Save  F9",func():host.load_game());load_button.disabled=not FileAccess.file_exists("user://quick_save.dat");overlay_box.add_child(load_button)
-	overlay_box.add_child(button("Choose Kingdom and Map Again",show_start))
-	overlay_box.add_child(button("Field Atlas", show_atlas))
+	if not host.game.winner.is_empty():
+		show_result()
+		return
+	was_paused = host.paused
+	_pause_menu()
+
+func _confirm_leave(restarting: bool) -> void:
+	clear_overlay("restart" if restarting else "leave")
+	overlay_box.add_child(label("Restart match?" if restarting else "Return to main menu?",28,GOLD))
+	var detail := "Play the same map with the same kingdoms, role and speed. " if restarting else ""
+	overlay_box.add_child(wrapped_label(detail+"Unsaved progress will be lost. Your last save stays intact.",18))
+	var back := button("Cancel",_pause_menu)
+	overlay_box.add_child(back)
+	overlay_box.add_child(button("Restart Now",host.restart_match) if restarting else button("Leave Match",show_title))
+	back.grab_focus()
+
+func _save_from_menu() -> void:
+	host.save_game()
+	var load_button: Button = overlay_box.get_node("LoadSave")
+	load_button.disabled=not FileAccess.file_exists("user://quick_save.dat")
+
+func _pause_menu() -> void:
+	clear_overlay("pause")
+	overlay_box.add_child(label("Paused",28,GOLD))
+	var resume := button("Resume",func():overlay.hide();host.paused=false)
+	overlay_box.add_child(resume)
+	resume.grab_focus()
+	overlay_box.add_child(button("Save Match  F5",_save_from_menu))
+	var load_button := button("Load Save  F9",host.load_game)
+	load_button.name = "LoadSave"
+	load_button.disabled=not FileAccess.file_exists("user://quick_save.dat")
+	overlay_box.add_child(load_button)
+	overlay_box.add_child(button("Restart Match",_confirm_leave.bind(true)))
+	overlay_box.add_child(button("Field Atlas",show_atlas))
+	overlay_box.add_child(button("Main Menu",_confirm_leave.bind(false)))
 	var goal := "Hold the keep and clear all 25 waves within 20 minutes." if host.game.survival else "Break a gate with silver siege, keep three kingdoms in the inner court, drop the shield, then destroy the Hell keep."
 	if host.game.survival and host.game.traitor == 0:
 		goal = "Keep your own city alive and bring down two rivals. Forge reports in the left panel. Direct all enemies from wave 21."
@@ -1447,7 +1635,6 @@ func show_menu() -> void:
 	overlay_box.add_child(wrapped_label("Rotate gates with , and . · Select a structure to dismantle it. From wave 5, build a district in Town." if host.game.survival else "Defend stays in place. March pushes along your trunk road toward the center. Select your own soldiers to order them alone.",14,MUTED))
 
 func show_result() -> void:
-	menu_open=false
 	if host.game.survival:
 		clear_overlay()
 		var insider: bool = host.game.traitor == 0
@@ -1457,14 +1644,16 @@ func show_result() -> void:
 		overlay_box.add_child(label("Traitor · %s" % host.Catalog.SEAT_NAME[host.game.traitor], 16, MUTED))
 		overlay_box.add_child(wrapped_label(host.game.win_reason, 20))
 		overlay_box.add_child(label("Reached wave %d of %d" % [host.game.wave, host.Catalog.WAVE_COUNT], 16, MUTED))
-		overlay_box.add_child(button("Play Again", show_start))
+		overlay_box.add_child(button("Play Again", host.restart_match))
+		overlay_box.add_child(button("Main Menu",show_title))
 		overlay_box.add_child(button("View the Field", func(): overlay.visible = false))
 		return
 	clear_overlay();var won: bool=(host.game.winner=="traitor")==bool(host.game.traitor==0)
 	overlay_box.add_child(label("Victory" if won else "Match Over",32,GOLD))
 	overlay_box.add_child(wrapped_label(("Loyal victory" if host.game.winner=="loyal" else "Traitor victory")+"\n"+host.game.win_reason,22))
 	overlay_box.add_child(wrapped_label("The traitor was %s %s.\nMatch time %02d:%02d"%[host.Catalog.SEAT_NAME[host.game.traitor],host.Catalog.KINGDOM_NAME[host.game.kingdoms[host.game.traitor]],int(host.game.tick)/60,int(host.game.tick)%60],17,MUTED))
-	overlay_box.add_child(button("Play Again",show_start))
+	overlay_box.add_child(button("Play Again",host.restart_match))
+	overlay_box.add_child(button("Main Menu",show_title))
 	overlay_box.add_child(button("View the Field",func():overlay.visible=false))
 
 func close_commands() -> void:
@@ -1480,7 +1669,7 @@ func open_commands() -> void:
 	host.paused=true
 	modal_scrim.show()
 	command_panel.show()
-	for child in command_panel.get_children(): child.free()
+	_empty(command_panel)
 	var col:=VBoxContainer.new()
 	col.add_theme_constant_override("separation",14)
 	command_panel.add_child(col)
@@ -1505,7 +1694,7 @@ func open_commands() -> void:
 	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	col.add_child(columns)
 	for section in [
-		["Town & economy",["Q / W","Town / fortifications"],["Q Q / W W","Cycle affordable plans"],["E / ⇧W / R","Troops / bows / cavalry"],["V / C","Research / War Council"],["Shift Q / E / R","Strategy abilities"],["K / L","Repair / sell"],[", / .","Turn gate"],["I / Shift I","Worker / all workers"],["A","Auto work or allied aid"],["F5 / F9","Save / load"]],
+		["Town & economy",["Q / W","Town / fortifications"],["Q Q / W W","Cycle affordable plans"],["E / ⇧W / R","Troops / bows / cavalry"],["V / C","Tech tree / War Council"],["Shift Q / E / R","Strategy abilities"],["K / L","Repair / sell"],[", / .","Turn gate"],["I / Shift I","Worker / all workers"],["A","Auto work or allied aid"],["F5 / F9","Save / load"]],
 		["Orders",["Right-click","Move or attack"],["Ctrl + click","Focus fire / cover area"],["Alt + click","Move without fighting"],["Ctrl Shift + click","Attack-move"],["Ctrl Alt + click","Escort / guard area"],["Z then click","Queue route · Z ends"],["D / G","Deploy / alert guard"],["X / S","Scatter / stop"],["B / Shift C","Beacon / cheer"],["Esc","Cancel or pause menu"]],
 		["Groups & camera",["Ctrl + 0–9","Create group"],["Shift + 0–9","Add to group"],["0–9 / twice","Select / center"],["T / twice","Match in view / map"],["P / Y / U","Army / elite / wounded"],["M / N","Next / previous soldier"],["H / F / Space","Home / follow / alert"],["Ctrl + F1–F4","Save building or view"],["F1–F4","Go to bookmark"],["Shift L","Terrain contours"]]
 	]:

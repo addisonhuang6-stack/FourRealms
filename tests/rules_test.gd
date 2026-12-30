@@ -146,22 +146,22 @@ func _initialize() -> void:
 		expect(g.order(0, "build", {"proto": "house", "x": far_site.x, "y": far_site.y}) == "", "A farther reachable site can still be built")
 		expect(g.road_sets[0].size() == after_link, "No road is paved beyond 20 tiles")
 	g = fresh()
-	expect(g.research_reason(0, "forging") != "", "Infantry studies need a barracks")
-	expect(g.research_reason(0, "heavy_plow") != "", "Heavy Plow waits for Horse Collar")
 	var food_before: int = g.food[0]
 	var gold_before: int = g.gold[0]
-	expect(g.order(0, "research", {"id": "wheelbarrow"}) == "", "Wheelbarrow can start at the keep")
-	expect(g.food[0] == food_before - 50 and g.gold[0] == gold_before - 30, "A study spends food and gold up front")
-	expect(g.order(0, "research", {"id": "horse_collar"}) != "", "Only one study runs at a time")
-	for i in range(int(C.TECHS["wheelbarrow"]["seconds"])):
-		g.step()
-	expect(g._knows(0, "wheelbarrow") and str(g.study_id[0]) == "", "Wheelbarrow finishes on its timer")
-	expect(g._farm_food(0, 2) == C.FARM_FOOD + 2 * (C.PEASANT_FARM_FOOD + 2), "Wheelbarrow adds food for each farmhand")
-	g.studied[0]["forging"] = true
+	expect(g.order(0,"research",{"id":"wheelbarrow"}) != "", "A paid study cannot bypass construction")
+	expect(g.food[0] == food_before and g.gold[0] == gold_before, "No old study charge")
+	expect(g.tech_tier[0]==0 and not g._knows(0,"forging"), "No opening bonus")
+	g.gold[0] = 600
+	for proto in ["barracks","smith","store"]:
+		var plot: Vector2i = g._ai_spot(0,proto)
+		expect(plot.x>=0 and g.order(0,"build",{"proto":proto,"x":plot.x,"y":plot.y})=="","Build "+proto)
+		g.finish_sites(0)
+	expect(g.tech_tier[0]==3 and g._knows(0,"wheelbarrow"), "Storehouse enables wheelbarrows")
+	expect(g._farm_food(0, 2) == C.FARM_FOOD + 6 + 2 * (C.PEASANT_FARM_FOOD + 2), "Worker and farm bonuses stack")
 	g.actors.clear()
 	g._spawn_actor(0, "militia", 20.5, 20.5, 0)
 	g._spawn_actor(-1, "hell-ember", 21.2, 20.5, 0)
-	expect(g._damage(g.actors[0], g.actors[1]) == 9.0, "Forging adds 2 melee damage")
+	expect(g._damage(g.actors[0], g.actors[1]) == 11.0, "Barracks and Smithy each add 2 melee damage")
 	g.actors.clear()
 	for y in range(28, 36):
 		for x in range(28, 50):
@@ -203,7 +203,7 @@ func _initialize() -> void:
 	var saved_study: Dictionary = g.snapshot()
 	var restored_study = Sim.new()
 	restored_study.restore(saved_study)
-	expect(restored_study._knows(0, "wheelbarrow") and restored_study._knows(0, "forging"), "Studies survive a save")
+	expect(restored_study._knows(0, "wheelbarrow") and restored_study._knows(0, "forging"), "Building technologies survive a save")
 	# Controlled end-to-end siege: genuine unit damage, path traversal and shield.
 	g=fresh();g.actors.clear()
 	for owner in [0,1,3]:
