@@ -77,6 +77,8 @@ var wave_plans: Array[Dictionary] = []
 var reported_size := -1
 var clear_percent := Catalog.DEFAULT_CLEAR
 var wave_start_count := 0
+var raid_queue: Array = []
+var march_routes := {}
 var active_dispatch := {}
 var dispatch_trust := 100
 var army_target := -1
@@ -100,6 +102,8 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 	traitor = traitor_seat
 	if survival:
 		wave_plans.clear()
+		raid_queue.clear()
+		march_routes.clear()
 		for number in range(1, Catalog.WAVE_COUNT + 1):
 			wave_plans.append(WavePlan.build(seed, number))
 		_prepare_dispatch()
@@ -779,7 +783,7 @@ func _ai_defend(seat: int) -> void:
 	if not _has_building(seat,"gold"): plan.append("gold")
 	if _count_proto(seat,"farm") < (2 if defenders >= 7 else 1): plan.append("farm")
 	if not _has_building(seat,"barracks"): plan.append("barracks")
-	if _count_proto(seat,"tower") < 2: plan.append("tower")
+	if _count_proto(seat,"tower") < (6 if wave>=10 else 2): plan.append("tower")
 	if not _has_building(seat,"range"): plan.append("range")
 	var next := next_tech(seat)
 	if next in ["smith","store"] and not _has_building(seat,next): plan.append(next)
@@ -1194,7 +1198,9 @@ func advance_movement(seconds: float, end_of_tick: bool = false, resolve_attacks
 			var id := int(actor["id"])
 			var sectors: Dictionary = actor_sectors[int(int(actor["owner"]) < 0)]
 			sectors[previous].erase(id)
-			if not sectors.has(current): sectors[current] = {}
+			if not sectors.has(current):
+				sectors[current] = {}
+				if survival and actor.owner>=0: _cover_sector(defended_sectors,current)
 			sectors[current][id] = actor
 	# Reuse the spatial index already updated by movement.
 	if resolve_attacks: _combat(seconds,false)
@@ -1210,12 +1216,13 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if survival and actor.owner<0:
 		if not actor.has("raid_path") and not actor.has("return_path"):
 			Army.retarget(self,actor,actor.lane)
-		Army.seek_breach(self,actor)
-		var target := _acquire(actor)
-		if not target.is_empty():
-			if target.kind == "structure" and not Catalog.has_tag(proto,"air"):
-				_spread_attackers(actor, target, seconds)
-			return
+		if not combat_index_active or defended_sectors.has(_actor_sector(actor)):
+			Army.seek_breach(self,actor)
+			var target := _acquire(actor)
+			if not target.is_empty():
+				if target.kind == "structure" and not Catalog.has_tag(proto,"air"):
+					_spread_attackers(actor, target, seconds)
+				return
 		var route: Array = actor.get("raid_path",actor.get("return_path",[]))
 		_follow_route(actor,route,"waypoint",seconds,true)
 		return
@@ -1381,18 +1388,8 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 	var index := int(actor[cursor])
 	var proto: String = actor["proto"]
 	var speed := _travel_speed(actor)
-	if actor.has("return_path"):
+	if actor.has("return_path") and not (survival and actor.owner < 0):
 		speed *= 1.5
-		if survival and actor.owner<0 and Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[actor.lane]))>18*18:
-			speed=maxf(speed,1.5)
-	if actor.has("pace"):
-		var gap := Vector2(actor.x,actor.y).distance_to(Vector2(Catalog.CORNERS[actor.lane]))
-		if gap > 14.0:
-			speed = lerpf(actor.pace,Army.MARCH_SPEED,smoothstep(16.0,30.0,gap))
-	if survival and int(actor.owner) < 0 and wave == Catalog.WAVE_COUNT and not actor.has("pace"):
-		var distance := Vector2(actor.x,actor.y).distance_to(Vector2(Catalog.CORNERS[actor.lane]))
-		if distance > 18.0:
-			speed = maxf(speed, 1.65 if last_stand else .88)
 	var elapsed := 0.0
 	var position := Vector2(float(actor["x"]), float(actor["y"]))
 	var track := PackedVector3Array()
@@ -1404,8 +1401,6 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 		var factor := Catalog.move_factor(_terrain_at(cell.x, cell.y), proto)
 		if factor <= 0.0 and use_bridged_passes and _terrain_at(cell.x,cell.y) in ["river","pass"]:
 			factor = Catalog.move_factor("bridge", proto)
-		if survival and use_bridged_passes and factor > 0.0 and actor.owner < 0:
-			factor = maxf(factor, .93)
 		if factor <= 0.0:
 			blocked = true
 			break
@@ -1439,8 +1434,9 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 
 func _travel_speed(actor: Dictionary) -> float:
 	var proto := str(actor["proto"])
-	var speed := float(Catalog.UNITS[proto]["speed"]) * Catalog.MOVE_SCALE
 	var seat := int(actor.get("owner", -1))
+	if survival and seat < 0: proto = Army.COUNTERPART.get(proto,proto)
+	var speed := float(Catalog.UNITS[proto]["speed"]) * Catalog.MOVE_SCALE
 	if Catalog.has_tag(proto, "hell") or Catalog.has_tag(proto, "siege") or Catalog.has_tag(proto, "navy"):
 		return speed
 	if Catalog.has_tag(proto, "cavalry"):
@@ -1561,6 +1557,7 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 		actor.cooldown=left/float(Catalog.COMBAT_HZ)
 		if left>0 or int(actor.get("depart",0))>tick: continue
 		if survival and actor.owner>=0 and actor_sectors[1].is_empty(): continue
+		if survival and actor.owner<0 and not defended_sectors.has(_actor_sector(actor)): continue
 		var target := _acquire(actor)
 		if target.is_empty():
 			continue
@@ -1649,8 +1646,15 @@ func wave_report(viewer: int) -> Dictionary:
 	var plan := wave_plans[wave]
 	return {"number":wave+1,"actual_size":plan.size,"count":plan.total,"debut":plan.debut}
 
-func wave_alive() -> int:
+func _waiting_invaders(number := -1) -> int:
 	var count := 0
+	for batch in raid_queue:
+		if number < 0 or batch.number == number:
+			count += 4 * (WavePlan.PER_GATE[batch.number-1] - batch.cursor)
+	return count
+
+func wave_alive() -> int:
+	var count := _waiting_invaders(wave)
 	for actor in actors:
 		if actor.owner < 0 and actor.hp > 0 and actor.get("origin_wave",-1) == wave:
 			count += 1
@@ -1725,7 +1729,10 @@ func _defense_goal(seat: int) -> int:
 		elif active_dispatch.trusted:
 			size = active_dispatch.public_size
 	var goal := mini(19,6 + int(wave/2) + size*2)
-	return 21 if army_target==seat and size>0 else goal
+	# The second half can now send nearly a hundred units down a lane.
+	# Build enough housing for reserves before several columns converge.
+	if wave >= 7: goal += mini(10,wave-6)
+	return 34 if army_target==seat and size>0 else goal
 
 func _direct_army(target: int) -> void:
 	army_target = target
@@ -1739,8 +1746,34 @@ func _direct_army(target: int) -> void:
 func _redirect_invader(actor: Dictionary, target: int) -> void:
 	Army.retarget(self,actor,target)
 
+# Send one rank from every gate. Only instantiate troops when they
+# leave, but count the whole roster for clearance and the final victory.
+func _release_ranks() -> void:
+	for index in range(raid_queue.size()-1,-1,-1):
+		var batch: Dictionary = raid_queue[index]
+		if tick < batch.next_tick: continue
+		var plan: Dictionary = wave_plans[batch.number-1]
+		var rank_size := Army.FIRST_RANK if batch.cursor == 0 else Army.FILES.size()
+		var end := mini(batch.cursor+rank_size,WavePlan.PER_GATE[batch.number-1])
+		for column in range(4):
+			var dest := army_target if army_target >= 0 else (0 if fallen[column] else column)
+			var rank: Array = plan.groups[column].slice(batch.cursor,end)
+			Army.deploy(self,dest,rank,column,false,batch.number)
+		batch.cursor = end
+		if end == WavePlan.PER_GATE[batch.number-1]:
+			raid_queue.remove_at(index)
+		else:
+			var interval := Army.RANK_INTERVAL
+			if army_target >= 0:
+				interval = Army.FOCUSED_INTERVAL
+			elif fallen.has(true):
+				interval += 2 * fallen.count(true)
+			batch.next_tick = tick + interval
+
 func _spawn_survival_wave() -> void:
-	if wave >= Catalog.WAVE_COUNT or fallen[0] or winner!="": return
+	if fallen[0] or winner!="": return
+	_release_ranks()
+	if wave >= Catalog.WAVE_COUNT: return
 	_start_recovery()
 	if next_wave_tick < 0 or tick < next_wave_tick: return
 	var plan: Dictionary = wave_plans[wave]
@@ -1755,9 +1788,9 @@ func _spawn_survival_wave() -> void:
 	say("Wave %d departed." % wave)
 	if wave == Catalog.COMMAND_WAVE and not human[traitor] and can_command(traitor):
 		_traitor(traitor, {"action": "command", "lane": 0})
-	for column in range(4):
-		var dest := army_target if army_target >= 0 else (0 if fallen[column] else column)
-		Army.deploy(self,dest,plan["groups"][column],column)
+	march_routes.clear()
+	raid_queue.append({"number":wave,"cursor":0,"next_tick":tick})
+	_release_ranks()
 	if army_target == 0:
 		say("Multiple enemy formations closing on your walls.")
 	elif army_target < 0:
@@ -1769,7 +1802,7 @@ func _spawn_survival_wave() -> void:
 	_prepare_dispatch()
 
 func remaining_invaders() -> int:
-	var count := 0
+	var count := _waiting_invaders()
 	for actor in actors:
 		if int(actor["owner"]) < 0 and float(actor["hp"]) > 0.0:
 			count += 1
@@ -2204,6 +2237,17 @@ const ACTOR_SECTOR_SIZE := 4.0
 var combat_index_active := false
 var actor_sectors: Array[Dictionary] = [{}, {}]
 var actor_search_order: Dictionary = {}
+# Marching columns spend most of the trip with no defenders around them.
+# A two-sector margin covers the longest Hell attack (4 tiles) plus the
+# 3.5-tile building lookup allowance. Actual hit checks still use _acquire.
+var defended_sectors := {}
+var building_coverage := {}
+
+func _cover_sector(coverage: Dictionary, center: Vector2i) -> void:
+	for y in range(center.y-2,center.y+3):
+		for x in range(center.x-2,center.x+3):
+			coverage[Vector2i(x,y)] = true
+
 var structure_sectors: Array[Dictionary] = [{}, {}]
 var structure_search_order: Dictionary = {}
 var blocked_cells: Dictionary = {}
@@ -2221,8 +2265,10 @@ func _index_combat_positions() -> void:
 		if not sectors.has(sector): sectors[sector] = {}
 		sectors[sector][id] = actor
 		actor_search_order[id] = index
-	if indexed_count == structures.size(): return
-	_reindex_buildings()
+	if indexed_count != structures.size(): _reindex_buildings()
+	if survival:
+		defended_sectors = building_coverage.duplicate()
+		for sector in actor_sectors[0]: _cover_sector(defended_sectors,sector)
 
 var indexed_count := -1
 var reserved_ground := {}
@@ -2254,6 +2300,9 @@ func _reindex_buildings() -> void:
 			for x in range(plot.position.x, plot.end.x):
 				var cell := Vector2i(x, y)
 				blocked_cells[cell] = structure
+	building_coverage.clear()
+	if survival:
+		for sector in structure_sectors[0]: _cover_sector(building_coverage,sector)
 
 func _clear_combat_index() -> void:
 	combat_index_active = false
@@ -3416,8 +3465,8 @@ func inner_holders() -> Array[int]:
 	return result
 
 func snapshot() -> Dictionary:
-	var result := {"version":14, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
-	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","clear_percent","wave_start_count","active_dispatch","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
+	var result := {"version":15, "seed":seed_value, "kingdoms":kingdoms, "traitor":traitor, "survival":survival}
+	for key in ["production_credit","refining_credit","tick","winner","win_reason","gold","silver","ore","food","fallen","exiled","human","revealed","pact","channel_done","shield_charge","shield_down","council_until","tidelord_spawned","doom","next_id","structures","actors","caravans","log_lines","permits","cooldowns","tide_bias","skim_next","votes","councils_used","water_paths","ai_rally","default_stance","wave","campaign","last_stand","next_wave_tick","reported_size","clear_percent","wave_start_count","raid_queue","active_dispatch","dispatch_trust","army_target","volley_ready","terrain","heights","fog_explored","fog_seen","studied","tech_tier"]:
 		result[key] = get(key)
 	return result.duplicate(true)
 

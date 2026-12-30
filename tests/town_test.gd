@@ -111,7 +111,7 @@ func invasion() -> void:
 	for a in g.actors:
 		if a.owner>=0 or a.lane!=0: continue
 		files[a.x*across.x + a.y*across.y]=true
-		expect(a.raid_path.size()>9 and a.pace>0 and a.column==0,"Live marching column")
+		expect(a.raid_path.size()>9 and g._travel_speed(a)>0 and a.column==0,"Live marching column")
 		for cell in a.raid_path:
 			if g.terrain[cell.y][cell.x] in ["mountain","sea","lake"]: failed+=1; push_error("Invalid march")
 	expect(files.size()==5 and g.remaining_invaders()==28,"Five files leave the central gate")

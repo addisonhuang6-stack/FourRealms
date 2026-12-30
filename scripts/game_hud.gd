@@ -8,6 +8,7 @@ var resource_icons:Array[Control]=[]
 var preview_country:=""
 var surfaces: Array[PanelContainer]=[]
 var chip_plates:Array[PanelContainer]=[]
+var sight := preload("res://scripts/sight_map.gd").new()
 var command_panel := preload("res://scripts/shortcut_guide.gd").new()
 const FrontMenu = preload("res://scripts/front_menu.gd")
 var backdrop := TextureRect.new()
@@ -155,6 +156,8 @@ func _ready() -> void:
 	cost_hint.z_index=7
 	cost_hint.hide()
 	add_child(cost_hint)
+	add_child(sight)
+	sight.setup(self)
 	add_child(command_panel)
 	command_panel.setup(self)
 	council.setup(self)
@@ -558,6 +561,14 @@ func build_left() -> void:
 	map=MiniMap.new()
 	map.setup(host)
 	mp.add_child(map)
+	var open_sight := button("Sight map    Shift + M",sight.open)
+	open_sight.add_theme_font_size_override("font_size",14)
+	add_child(open_sight)
+	open_sight.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	open_sight.offset_left=12
+	open_sight.offset_right=212
+	open_sight.offset_top=-251
+	open_sight.offset_bottom=-217
 
 func build_dispatch() -> void:
 	dispatch = panel(Control.PRESET_TOP_LEFT,14,88,294,90)
@@ -1567,6 +1578,7 @@ func show_help() -> void:
 	FrontMenu.help(self)
 
 func reset_match() -> void:
+	if sight.visible: sight.close()
 	prompt.hide()
 	prompt_until = 0
 	quiet_until = 0
@@ -1625,7 +1637,7 @@ func show_start() -> void:
 	clear_overlay("setup")
 	apply_country("frank")
 	overlay_box.add_child(label("New Game",30,GOLD))
-	overlay_box.add_child(wrapped_label("25 waves   ·   No time limit   ·   Change speed anytime", 15, MUTED))
+	overlay_box.add_child(wrapped_label("25 waves   ·   7,000 invaders   ·   No time limit   ·   Change speed anytime", 15, MUTED))
 	overlay_box.add_child(label("Your role", 13, GOLD))
 	var role := OptionButton.new()
 	role.name = "Role"

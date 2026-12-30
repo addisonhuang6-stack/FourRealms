@@ -73,6 +73,37 @@ func check_guide_layout():
 		has_all = has_all and found
 	expect(has_all and root.get_visible_rect().encloses(guide.plate.get_global_rect()),"Complete shortcut list fits in one view")
 
+func sight_map():
+	var board = h.sight
+	var previous = m.camera.position
+	m.paused = false
+	key(KEY_M,false,true)
+	await settle()
+	expect(board.visible and m.paused and h.modal_scrim.visible,"Shift + M opens the paused sight map")
+	expect(root.get_visible_rect().encloses(board.plate.get_global_rect()),"The chart and controls fit on screen")
+	var tick=m.game.tick
+	key(KEY_E)
+	await settle()
+	expect(not h.orders_scroll.visible and tick==m.game.tick,"Field hotkeys and simulation are locked during inspection")
+	var pixels: Image = board.ground.get_image()
+	expect(pixels.get_pixel(96,96).to_html(false)==board.UNKNOWN.to_html(false),"Hidden terrain stays blank")
+	expect(pixels.get_pixel(8,8).to_html(false)!=board.UNKNOWN.to_html(false),"Home sector is visible")
+	key(KEY_F1)
+	key(KEY_ESCAPE)
+	expect(board.visible and not h.command_panel.visible and m.paused and h.modal_scrim.visible,"The shortcut guide returns to the chart")
+	await click(board.world_button.get_global_rect().get_center())
+	expect(board.bounds.size.x==193 and m.camera.position==previous,"Zooming out preserves the camera")
+	await click(board.seats[2].get_global_rect().get_center())
+	expect(board.bounds.has_point(m.Catalog.CORNERS[2]),"Jump between kingdoms without lifting fog")
+	await click(board.chart.get_global_rect().get_center())
+	expect(not board.visible and not h.modal_scrim.visible and not m.paused and m.camera.position!=previous,"Click to relocate the camera and resume")
+	m._focus_keep(0)
+	m.paused=true
+	await press("Sight map    Shift + M")
+	key(KEY_ESCAPE)
+	expect(m.paused and not board.visible and not h.modal_scrim.visible,"Closing a chart opened while paused keeps the pause")
+	m.paused=false
+
 func title_guide():
 	var guide = h.command_panel
 	var prev = get_button(h,"New Game")
@@ -163,6 +194,7 @@ func run():
 	var map_data = m.game.terrain.duplicate(true)
 	expect(map_seed!=initial and map_seed>=0 and map_seed<=999999,"Start rolls a concrete map seed")
 	expect(not m.paused and m.speed==1.5 and not h.backdrop.visible and h.prompt.visible,"Default speed and first order")
+	await sight_map()
 	await field_guide()
 	var gate=await pick_gate()
 	# A HUD timer tick used to hide the parent, losing the release event.

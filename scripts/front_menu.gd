@@ -79,7 +79,7 @@ static func help(ui) -> void:
 		["01    Defend your keep", "Survive 25 waves and clear the field. Press C to choose a strategy. The council pauses the battle."],
 		["02    Build and advance", "Q opens Town. W opens Forts. Place buildings on green ground. Peasants build automatically. V shows the next technology and its unlocks."],
 		["03    Command your army", "E recruits archers immediately. Drag to select troops, then right-click to move or attack. P selects the army. H centers your keep."],
-		["04    Watch the dispatch", "Armies leave the central fortress. Reports may be false. The next timer starts after 80–100% fall. Space jumps to the last attack."],
+		["04    Watch the dispatch", "Ranks leave the center. Reports may be false. Clear 80–100% to start the next timer. Shift + M opens the sight map. Space jumps to combat."],
 		["05    Manage the town", "K repairs. L sells. To check a refund first, select a building and press Delete twice. Right-click ends placement. F1 lists every shortcut."],
 	]
 	for tip in tips:

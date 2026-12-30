@@ -22,9 +22,15 @@ const THREAT := {
 	"hell-crusher": 10, "hell-reaver": 10, "hell-tidelord": 16,
 }
 
+# Four equal columns, 1,750 per gate across 25 waves. Special units
+# replace ordinary troops so the seed affects composition, never the total.
+const PER_GATE := [7,11,17,23,30,38,46,55,62,70,76,82,86,90,92,94,96,98,100,100,88,90,94,100,105]
+const SMALL_MAX := 155
+const MEDIUM_MAX := 365
+
 static func tier(strength: int) -> int:
-	if strength <= 35: return 0
-	if strength <= 52: return 1
+	if strength <= SMALL_MAX: return 0
+	if strength <= MEDIUM_MAX: return 1
 	return 2
 
 static func build(seed_value: int, number: int) -> Dictionary:
@@ -43,35 +49,27 @@ static func build(seed_value: int, number: int) -> Dictionary:
 		"Skirmishers": "hell-liar", "Heavy riders": "hell-knight",
 	}.get(theme, "hell-ember")
 	var debut: String = Catalog.DEBUTS.get(number, "")
-	var foot := 7 + floori((number - 1) / 4.0)
-	if theme == "Ember swarm": foot += 1 + floori(number / 12.0)
-	if number >= Catalog.COMMAND_WAVE:
-		# Once four columns can converge, field a single champion with escorts.
-		foot = 13 if theme == "Ember swarm" and number != 21 else 11
+	var count: int = PER_GATE[number-1]
 	if number == Catalog.WAVE_COUNT:
 		theme = "Last tide"
-		foot = 13
 		special = "hell-knight"
 	for lane in range(4):
-		for i in range(foot):
-			groups[lane].append("hell-ember")
-		if special != "hell-ember" and (number < Catalog.COMMAND_WAVE or lane == 0 or lane == 3):
-			groups[lane].append(special)
-		# Armoured units cover the lighter ranks once the kingdoms develop.
-		if number >= 13: groups[lane].append("hell-knight" if lane%2 == 0 else "hell-ram")
-		if number >= 17 and (number < Catalog.COMMAND_WAVE or lane%2 == 1): groups[lane].append("hell-pyre")
-		if number >= Catalog.COMMAND_WAVE:
-			groups[lane].append("hell-ram" if lane%2 == 0 else "hell-knight")
-		if not debut.is_empty() and number < Catalog.COMMAND_WAVE:
-			groups[lane].append(debut)
-	if not debut.is_empty() and number >= Catalog.COMMAND_WAVE:
-		groups[0].append(debut)
-		if number == 21:
-			groups[1].append("hell-bird")
-			groups[2].append("hell-bird")
-	elif number > 15 and debut.is_empty():
-		var tier := rng.randi_range(5, floori((number - 1) / 3.0))
-		groups[rng.randi_range(0, 3)].append(Catalog.DEBUTS[tier * 3])
+		var troops: Array = groups[lane]
+		troops.resize(count)
+		troops.fill("hell-ember")
+		# The debut is always in the leading rank. In the command phase
+		# only one column leads with the champion, including the final boss.
+		if not debut.is_empty() and (number < Catalog.COMMAND_WAVE or lane == 0):
+			troops[0] = debut
+		if special != "hell-ember":
+			for slot in range(3,count,18 if number < Catalog.COMMAND_WAVE else 30):
+				troops[slot] = special
+		if number >= 13: troops[6] = "hell-knight" if lane%2 == 0 else "hell-ram"
+		if number >= 17: troops[12] = "hell-pyre"
+		if number >= Catalog.COMMAND_WAVE: troops[16] = "hell-ram" if lane%2 == 0 else "hell-knight"
+	if number > 15 and debut.is_empty():
+		var variant := rng.randi_range(5, floori((number - 1) / 3.0))
+		groups[rng.randi_range(0, 3)][1] = Catalog.DEBUTS[variant * 3]
 	var total := 0
 	var strength := 0
 	for group in groups:

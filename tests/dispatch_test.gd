@@ -14,6 +14,8 @@ func expect(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	test_rosters()
 	test_march()
+	test_ranks()
+	test_pace()
 	test_reports()
 	test_thresholds()
 	test_vision()
@@ -25,6 +27,7 @@ func _initialize() -> void:
 	quit(1 if failed else 0)
 
 func clear_wave(g) -> void:
+	g.raid_queue.clear() # Skip ranks not yet deployed in this fixture.
 	for a in g.actors:
 		if a.owner < 0: a.hp = 0.0
 	g._cleanup()
@@ -89,7 +92,7 @@ func test_march() -> void:
 	var continuous := true
 	var origins := true
 	var tagged := true
-	for frame in range(100*Rules.COMBAT_HZ):
+	for frame in range(380*Rules.COMBAT_HZ):
 		if frame%Rules.COMBAT_HZ == 0: game.step(Rules.SLICE)
 		else: game.advance_slice()
 		if not launches.has(game.wave): launches[game.wave] = frame
@@ -98,7 +101,7 @@ func test_march() -> void:
 			var point := Vector2(a.x,a.y)
 			if positions.has(a.id):
 				# Ember march speed with the maximum terrain multiplier.
-				var limit := game.Army.MARCH_SPEED * Rules.move_factor("road",a.proto) * Rules.SLICE
+				var limit := game._travel_speed(a) * Rules.move_factor("road",a.proto) * Rules.SLICE
 				if point.distance_to(positions[a.id]) > limit + .001: continuous = false
 			elif not Rules.in_hell(int(a.x),int(a.y)):
 				origins = false
@@ -113,10 +116,66 @@ func test_march() -> void:
 	expect(origins and continuous,"Both waves start in Hell and obey the movement budget on every slice")
 	expect(tagged and attacks.has(1) and attacks.has(2),"Damage retains the attacking unit's wave")
 	for number in [1,2]:
-		expect(attacks.get(number,-1) - launches.get(number,0) > 8*Rules.COMBAT_HZ,"Wave %d traverses the map before attacking home" % number)
+		expect(attacks.get(number,-1) - launches.get(number,0) > 30*Rules.COMBAT_HZ,"Wave %d traverses the map before attacking home" % number)
 	var copy := Sim.new()
 	copy.restore(game.snapshot())
 	expect(copy.active_dispatch.get("departed")==game.active_dispatch.get("departed",-1),"Loading preserves the real departure tick")
+
+func test_pace() -> void:
+	var game := Sim.new()
+	game.setup(3,SEATS,2,true)
+	for proto in Sim.Army.COUNTERPART:
+		var counterpart: String = Sim.Army.COUNTERPART[proto]
+		var soldier := {"owner":0,"proto":counterpart}
+		var raider := {"owner":-1,"proto":proto,"lane":0,"dash":0,"id":-500,"pace":8.5}
+		for cell in [Vector2i(96,91),Vector2i(35,30),Vector2i(18,13)]:
+			game.terrain[cell.y][cell.x]="grass"
+			for key in ["raid_path","return_path"]:
+				raider[key] = [cell]
+				raider.x=cell.x-0.5
+				raider.y=cell.y+0.5
+				raider.waypoint=0
+				game._follow_route(raider,raider[key],"waypoint",.1,true)
+				expect(absf(raider.x-cell.x+.5-game._travel_speed(soldier)*Rules.move_factor("grass",proto)*.1)<.0001,proto+" uses "+counterpart+" speed even on redirection")
+				raider.erase(key)
+
+func test_ranks() -> void:
+	var game := Sim.new()
+	game.setup(11,SEATS,0,true)
+	var total := 0
+	var bosses := 0
+	for number in range(1,26):
+		game.tick=game.next_wave_tick
+		game._spawns()
+		var launched := 0
+		var valid := true
+		while true:
+			if not central_origin(game): valid=false
+			for actor in game.actors:
+				if actor.owner>=0: continue
+				launched+=1
+				if actor.proto=="hell-tidelord": bosses+=1
+				actor.hp=0
+			if game.raid_queue.is_empty(): break
+			if number==25 and launched==28:
+				var saved := Sim.new()
+				saved.restore(game.snapshot())
+				game=saved
+				var before:=game.remaining_invaders()
+				game._victory()
+				expect(game.winner=="" and before==game.wave_start_count-launched,"Reserve ranks prevent premature victory after reload")
+				game.order(0,"traitor",{"action":"command","lane":3})
+			game._cleanup()
+			game.tick=game.raid_queue[0].next_tick-1
+			game._release_ranks()
+			if game.actors.any(func(a):return a.owner<0): valid=false
+			game.tick+=1
+			game._release_ranks()
+			if number==25 and not game.actors.all(func(a):return a.owner>=0 or a.lane==3): valid=false
+		expect(valid and launched==game.wave_start_count,"Every rank leaves through the center in wave %d" % number)
+		total+=launched
+		clear_wave(game)
+	expect(total==7000 and bosses==1,"Count actual departures across 25 waves and a mid-wave save")
 
 func test_reports() -> void:
 	var game := Sim.new()
@@ -243,7 +302,7 @@ func test_command() -> void:
 	expect(Vector2(walker.x, walker.y) == from and walker.has("return_path"), "Retargeting never teleports troops")
 	game.advance_movement(0.1)
 	var moved := from.distance_to(Vector2(walker.x, walker.y))
-	expect(moved > 0 and moved <= 0.1 * Sim.Army.MARCH_SPEED * 1.4 + 0.001 and game.sees(int(walker.x), int(walker.y)), "Invaders march and provide vision")
+	expect(moved > 0 and moved <= 0.1 * game._travel_speed(walker) * 1.4 + 0.001 and game.sees(int(walker.x), int(walker.y)), "Invaders march and provide vision")
 	var copy := Sim.new()
 	copy.restore(game.snapshot())
 	expect(copy.army_target == 2 and copy.actors.back().get("return_path") == walker.return_path, "Army orders and return paths survive a save")

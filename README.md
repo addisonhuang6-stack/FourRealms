@@ -10,6 +10,8 @@ Leave **Map seed** blank for a fresh random map. Enter a number from 0 through 9
 
 Use **Menu → Restart Match → Restart Now** for a fresh start with the same settings. **Play Again** also restarts directly from the result. Choose **Main Menu** to switch kingdoms. Restarting leaves the last F5 save intact. **Continue Last Save** loads it paused.
 
+**Shift + M** or **Sight map** above the minimap pauses play for a tactical view. The green outline marks current sight. Grey terrain is remembered and dark tiles are unexplored. The four kingdom buttons change sectors without granting vision. Click a point to move the camera there, right-click to switch between a 40×40 sector and the world, or press **Esc** to leave the camera alone. Closing the map restores the previous pause state. The traitor has full vision.
+
 The battlefield opens with the resource strip, wave clock, command tabs and minimap. Click a tab to open its orders. Click it again to close it. **More** contains the town overview, worker, repair and sell commands, camera shortcuts and the optional event log. Select a unit or building to show its actions along the bottom.
 
 ## Technology through construction
@@ -98,19 +100,21 @@ The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° 
 
 ## The 25-wave match
 
+A fresh campaign has **7,000 regular enemies** across 25 waves and four gates. Each gate sends 1,750. The last wave includes exactly one Tidelord. The optional rift encounter adds three raiders outside this quota. In older saves, troops already dispatched keep their existing numbers.
+
 The opening lasts 30 game seconds. Wave 1 sends seven enemies toward each kingdom. From then on, the countdown starts once the required share of the current wave is dead. The default is 90%. The traitor can set any whole percentage from 80 to 100. For example, with 28 enemies and an 80% threshold, the timer starts on the 23rd defeat. The remaining five can still fight. Earlier survivors and extra rift troops do not affect the new wave’s quota.
 
-**Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. They march quickly in open country and slow down for the assault. Ground troops navigate around mountains, seas and lakes. Troops go around a ridge at their usual pace. Bridges can connect towns across water. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
+**Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. Each gate first sends seven soldiers, followed by ranks of up to five every three game seconds. They leave at wider intervals when kingdoms fall or all four columns target one keep. Undeployed troops still count toward the wave total and survive a save. Ground troops navigate around mountains, seas and lakes. Troops go around a ridge at their usual pace. Bridges can connect towns across water. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
 
-**Read the wave clock.** “Departs in” counts down to the next departure from Hell Gate. The clearance bar covers all four kingdoms. Your own fight may still be going when the countdown begins. In open country the base march speed is 8.5 tiles per game second before terrain modifiers. The final approach slows near the target keep. Fog can hide much of the trip, especially at 4× speed.
+**Read the wave clock.** “Departs in” counts down to the next departure from Hell Gate. The clearance bar covers all four kingdoms. Your own fight may still be going when the countdown begins. Embers use the unupgraded militia's base speed of 2.40625 tiles per game second. Ranged troops match archers, heavy ground units match spearmen, and mounted troops and flyers use the base speed of light cavalry. Terrain, flight and the Reaver's combat charge still apply. Neither distance from the keep nor a change of target speeds up a column. Fog can hide much of the trip, especially at 4× speed.
 
 The clock identifies waves in live sight. For example, “W01 + W02” means you can see troops from both waves. Hover for departure time and clearance. Select an enemy to identify its wave or a rift reinforcement. Attack alerts name the attacking wave and flag air attacks. **Space** jumps to the last attack. Wave 25 requires clearing every surviving invader.
 
 | Upcoming strength | Threat points across four formations | Countdown after clearance |
 |---|---:|---:|
-| Small | 35 or fewer | 5 s |
-| Medium | 36–52 | 8 s |
-| Massive | 53 or more | 11 s |
+| Small | 155 or fewer | 5 s |
+| Medium | 156–365 | 8 s |
+| Massive | 366 or more | 11 s |
 
 An Ember counts for one point, an Iron Ram for four and the Tidelord for sixteen. The full weights are in [wave_plan.gd](scripts/wave_plan.gd). An elite formation can give you more preparation time than a larger group of Embers.
 

@@ -102,9 +102,10 @@ func _process(delta: float) -> void:
 		var transform_to_screen := get_canvas_transform()
 		for id in bodies:
 			var holder: BattleSprite = bodies[id]
+			if not holder.visible: continue
 			if holder.actor:
 				holder.sample_motion(motion_progress)
-			if not holder.visible or not onscreen.has_point(transform_to_screen * holder.position):
+			if not onscreen.has_point(transform_to_screen * holder.position):
 				continue
 			if holder.actor or holder.hit_time > 0.0 or holder.sprite.modulate != Color.WHITE:
 				holder.advance(delta * speed)
@@ -159,7 +160,7 @@ func _advance_match(seconds: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# Capture gameplay keys before focused HUD buttons can consume Space, Tab or arrows.
-	if event is InputEventKey and hud!=null and (not hud.modal_scrim.visible or hud.command_panel.visible or controls.guide_key(event)):
+	if event is InputEventKey and hud!=null and (not hud.modal_scrim.visible or hud.command_panel.visible or hud.sight.visible or controls.guide_key(event)):
 		if event.pressed and not event.echo: _unhandled_input(event)
 		get_viewport().set_input_as_handled()
 		return
@@ -201,6 +202,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode in controls.COMMAND_KEYS):
 			hud.close_commands()
 		return
+	if hud.sight.visible:
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_ESCAPE or (event.keycode==KEY_M and event.shift_pressed)):
+			hud.sight.close()
+		return
 	if hud.atlas != null and hud.atlas.visible: return
 	if hud.council.visible:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_C,KEY_ESCAPE]: hud.council.close()
@@ -210,6 +215,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.menu_back()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_M and event.shift_pressed:
+			hud.sight.open()
+			return
 		if controls.key(event): return
 		match event.keycode:
 			KEY_ESCAPE:
@@ -498,13 +506,15 @@ func _range_circle(layer: Node2D, cell: Vector2i, radius: float) -> void:
 func _sync_motion() -> void:
 	if not selected_units.is_empty(): controls.queue_redraw()
 	for item: Dictionary in game.actors:
-		var shown_id := int(item["id"])
-		var shown: BattleSprite = bodies.get(shown_id)
-		if shown != null and float(item["hp"]) > 0.0:
-			shown.visible = _shown_through_fog(item, true)
 		var id := int(item["id"])
 		var holder: BattleSprite = bodies.get(id)
-		if holder == null or (holder.motion_track.is_empty() and not game.movement_tracks.has(id)):
+		if holder == null or item.hp<=0: continue
+		holder.visible = _shown_through_fog(item,true)
+		if not holder.visible:
+			# Retain the latest starting point for a smooth first visible slice.
+			holder.ground_target = _world_pos(item.x,item.y)
+			continue
+		if holder.motion_track.is_empty() and not game.movement_tracks.has(id):
 			continue
 		_set_motion_track(holder, _world_pos(float(item["x"]), float(item["y"])), id)
 		if holder.motion_track.is_empty():

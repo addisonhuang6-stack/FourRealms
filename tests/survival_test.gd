@@ -37,6 +37,7 @@ func _initialize() -> void:
 	game._victory()
 	expect(game.winner.is_empty(), "Destroying the enemy keep does not skip the defense.")
 	for number in range(2, Rules.WAVE_COUNT + 1):
+		game.raid_queue.clear() # Fast-forward all untested ranks along with the troops below.
 		for actor in game.actors:
 			if int(actor["owner"]) < 0:
 				actor["hp"] = 0.0
@@ -73,6 +74,7 @@ func _initialize() -> void:
 	for actor in game.actors:
 		if int(actor["owner"]) < 0:
 			actor["hp"] = 0.0
+	game.raid_queue.clear()
 	game.tick = 7210
 	game.step()
 	expect(game.winner == "defenders", "Clearing wave 25 after two hours with the keep intact still wins.")

@@ -3,8 +3,16 @@ extends RefCounted
 ## is solid on this grid. A building on the route can be attacked and breached.
 const C = preload("res://scripts/catalog.gd")
 
-# March rapidly across the wilderness and slow down for the assault.
-const MARCH_SPEED := 8.5
+# Use the same unupgraded movement profiles as the kingdoms. Flight
+# still bypasses obstructions and the Reaver retains its combat charge.
+const COUNTERPART := {
+	"hell-ember":"militia", "hell-liar":"archer", "hell-pyre":"archer",
+	"hell-ram":"spear", "hell-crusher":"spear", "hell-tidelord":"spear",
+	"hell-knight":"rider", "hell-reaver":"rider", "hell-bird":"rider", "hell-harrier":"rider",
+}
+const FIRST_RANK := 7
+const RANK_INTERVAL := 3
+const FOCUSED_INTERVAL := 8
 const FILES := [0,-1,1,-2,2]
 
 static func navigation(terrain: Array) -> AStarGrid2D:
@@ -130,12 +138,11 @@ static func retarget(g, actor: Dictionary, target: int) -> void:
 	actor["depart"]=g.tick
 	actor["return_path"]=path
 	actor.erase("raid_path")
-	actor["pace"] = 2.2
 
 # Rank up inside the central fortress. Reinforcements arriving on the
 # same tick take another free tile in the courtyard, never one near a town.
 static func _muster(g, preferred: Vector2i, occupied: Dictionary) -> Vector2i:
-	if not occupied.has(preferred) and g._structure_at(preferred.x,preferred.y).is_empty():
+	if C.in_hell(preferred.x,preferred.y) and not occupied.has(preferred) and g._structure_at(preferred.x,preferred.y).is_empty():
 		return preferred
 	for radius in range(1,25):
 		for y in range(preferred.y-radius,preferred.y+radius+1):
@@ -144,26 +151,25 @@ static func _muster(g, preferred: Vector2i, occupied: Dictionary) -> Vector2i:
 				if g._structure_at(x,y).is_empty(): return Vector2i(x,y)
 	return preferred
 
-static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
+static func deploy(g,seat: int,roster: Array,column: int,rift := false,number := -1) -> void:
 	if roster.is_empty(): return
+	if number < 0: number = g.wave
 	var gate: Dictionary = g.gates[column]
 	var portal := Vector2i(gate.x,gate.y)
 	var outward := (portal-Vector2i.ONE*C.CENTER).sign()
 	var across := Vector2i(outward.y,-outward.x)
 	var home: Vector2i = C.CORNERS[seat]
 	var inward := (Vector2i.ONE*C.CENTER-home).sign()
-	var front := flank(g.seed_value,g.wave,column,seat)
+	var front := flank(g.seed_value,number,column,seat)
 	var side := Vector2i(inward.x,0) if front.x==0 else Vector2i(0,inward.y)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = g.seed_value*3761 + 41*g.wave + column*91
+	rng.seed = g.seed_value*3761 + 41*number + column*91
 	var offset := rng.randi_range(-3,5)
 	if g.army_target>=0: offset = (-2 if column < 2 else 4) + rng.randi_range(-1,1)
 	var formation := []
-	var pace := 1.85
 	for proto in roster:
 		if C.has_tag(proto,"beast"):
 			formation.push_front(proto)
-			pace = 1.6
 		else:
 			formation.append(proto)
 	var occupied := {}
@@ -171,14 +177,14 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 		if a.owner<0 and a.hp>0: occupied[Vector2i(a.x,a.y)]=true
 	# All ranks in one file share the long leg. Each has its own approach to
 	# the gate and its own path array so breach detours remain independent.
-	var marches := {}
+	var marches: Dictionary = g.march_routes
 	for i in range(formation.size()):
 		var proto: String = formation[i]
 		var air := C.has_tag(proto,"air")
 		var file: int = FILES[i%FILES.size()]
 		var exit := portal+across*file
 		var start := _muster(g,exit-outward*(2+i/FILES.size()),occupied)
-		var key := Vector2i(file,int(air))
+		var key := Vector4i(column,seat,offset,file + 8*int(air) + 16*int(front.x!=0))
 		if not marches.has(key):
 			var turn := home+front*16+side*(offset+file)
 			var dest := home+side*clampi(file,-1,1)
@@ -194,8 +200,7 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 		occupied[start]=true
 		g._spawn_actor(-1,proto,start.x+.5,start.y+.5,seat)
 		var actor: Dictionary = g.actors.back()
-		actor["origin_wave"] = 0 if rift else g.wave
+		actor["origin_wave"] = 0 if rift else number
 		actor["column"] = column
 		actor["raid_path"] = path
-		actor["pace"] = pace
 		actor.waypoint = 1

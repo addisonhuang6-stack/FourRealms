@@ -18,6 +18,9 @@ func contact(main) -> void:
 	expect("LEFT HELL GATE" in h.dispatch_title.text and "Departed" in h.wave_label.text,"Distinguish dispatch from arrival")
 	g.tick+=4
 	h.refresh()
+	h.sight.open()
+	expect(h.sight.contacts.all(func(a):return a.owner==0),"The map does not leak unseen enemy formations")
+	h.sight.close()
 	expect("4s ago" in h.wave_label.text and "sight" not in h.wave_label.tooltip_text,"No unseen army is reported as a sighting")
 	g._spawn_actor(-1,"hell-bird",12.5,12.5,0)
 	var bird: Dictionary=g.actors.back()
@@ -202,6 +205,9 @@ func run() -> void:
 			option.pressed.emit()
 			break
 	main.paused = true
+	main.hud.sight.open()
+	expect(main.hud.sight.bounds.size.x==main.Catalog.SIZE and "100.0% visible" in main.hud.sight.summary.text,"Traitor starts with a full, unobscured map")
+	main.hud.sight.close()
 	expect(main.game.traitor == 0 and main.hud.intel_button.visible and not main.hud.dispatch.visible,"Traitor role starts quietly from menu")
 	main.hud.intel_button.pressed.emit()
 	expect(main.hud.forge_row.is_visible_in_tree() and main.hud.clearance.editable,"Intel drawer exposes private orders")
