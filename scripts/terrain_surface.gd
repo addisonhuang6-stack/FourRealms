@@ -2,6 +2,7 @@ extends RefCounted
 ## One shared height at each tile corner. Meshes, fog, foot placement and picking
 ## use the identical top-to-bottom diagonal on every quad.
 var side := 0
+var max_height := 0.0
 var levels := PackedFloat32Array()
 var light := PackedFloat32Array()
 const MAX_STEP := 1.0
@@ -13,6 +14,7 @@ func build(terrain: Array, relief: Array) -> void:
 	levels.fill(0.0)
 	light.resize(levels.size())
 	light.fill(1.0)
+	max_height = 0.0
 	if relief.is_empty(): return
 	var shore := PackedByteArray()
 	shore.resize(levels.size())
@@ -40,6 +42,8 @@ func build(terrain: Array, relief: Array) -> void:
 	for i in range(levels.size()-1, -1, -1):
 		if i < n * side: levels[i] = minf(levels[i], levels[i+side] + MAX_STEP)
 		if i % side < n: levels[i] = minf(levels[i], levels[i+1] + MAX_STEP)
+	max_height = levels[0]
+	for h in levels: max_height = maxf(max_height,h)
 	for i in range(side, n * side):
 		if i % side == 0 or i % side == n: continue
 		var dx := levels[i+1] - levels[i-1]
@@ -69,7 +73,7 @@ func foundation(plot: Rect2i) -> float:
 # height is affine, so one division recovers the exact point on each candidate.
 func pick(flat: Vector2, shift: float) -> Vector2:
 	var first := Vector2i(flat.floor())
-	var extent := ceili(4.0 * shift)
+	var extent := ceili(max_height * shift)
 	for y in range(maxi(0, first.y), mini(side-1, first.y+extent+1)):
 		for x in range(maxi(0, first.x), mini(side-1, first.x+extent+1)):
 			var i := y * side + x

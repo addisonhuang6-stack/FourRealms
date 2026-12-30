@@ -22,7 +22,7 @@ static func navigation(terrain: Array) -> AStarGrid2D:
 	return grid
 
 # Some generated maps have an enclosed valley or an island. Only connect
-# isolated towns, using the fewest obstructed tiles and no painted attack road.
+# isolated towns over water. The mountain spine is always solid.
 static func connect_towns(grid: AStarGrid2D, terrain: Array, heights: Array) -> void:
 	var center := Vector2i.ONE*C.CENTER
 	for home in C.CORNERS:
@@ -34,12 +34,12 @@ static func connect_towns(grid: AStarGrid2D, terrain: Array, heights: Array) -> 
 		for y in range(C.SIZE):
 			for x in range(C.SIZE):
 				var p := Vector2i(x,y)
-				if grid.is_point_solid(p): survey.set_point_weight_scale(p,200.0)
+				if terrain[y][x]=="mountain": survey.set_point_solid(p)
+				elif grid.is_point_solid(p): survey.set_point_weight_scale(p,200.0)
 		for p in survey.get_id_path(center,home):
-			if not grid.is_point_solid(p): continue
-			var mountain: bool = terrain[p.y][p.x]=="mountain"
-			terrain[p.y][p.x]="pass" if mountain else "bridge"
-			heights[p.y][p.x]=1 if mountain else 0
+			if terrain[p.y][p.x] not in ["sea","lake"]: continue
+			terrain[p.y][p.x]="bridge"
+			heights[p.y][p.x]=0
 			grid.set_point_solid(p,false)
 
 static func flank(seed_value: int, wave: int, column: int, seat: int) -> Vector2i:
@@ -121,11 +121,9 @@ static func retarget(g, actor: Dictionary, target: int) -> void:
 					grid.set_point_weight_scale(point,60)
 	var path := route(g,start,C.CORNERS[target],C.has_tag(actor.proto,"air"))
 	for cell in saved: grid.set_point_weight_scale(cell,saved[cell])
-	# A flooded divide may separate two kingdoms. Only redirected armies
-	# cross this gap via a temporary pass, never by teleporting.
-	if path.is_empty():
-		var end: Vector2i = C.CORNERS[target]
-		path = g._line(start.x,start.y,end.x,end.y)
+	# An impossible order must not replace a valid route with a straight
+	# line through the mountains.
+	if path.is_empty(): return
 	actor.lane=target
 	actor.waypoint=0
 	actor["depart"]=g.tick
@@ -184,7 +182,9 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 			var turn := home+front*16+side*(offset+file)
 			var dest := home+side*clampi(file,-1,1)
 			var march := route(g,exit,turn,air)
-			var final_leg: Array = g._line(turn.x,turn.y,dest.x,dest.y)
+			if march.is_empty(): continue
+			var final_leg := route(g,turn,dest,air)
+			if final_leg.is_empty(): continue
 			march.append_array(final_leg.slice(1))
 			marches[key]=march
 		var path: Array[Vector2i] = g._line(start.x,start.y,exit.x,exit.y)

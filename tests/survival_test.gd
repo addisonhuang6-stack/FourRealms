@@ -47,14 +47,20 @@ func _initialize() -> void:
 	expect(game._count_actors(-1, "hell-tidelord") == 1, "The final wave includes the Tidelord.")
 	var planned := 8
 	for plan in game.wave_plans: planned += int(plan.delay)
-	expect(game.tick == planned and game.tick <= Rules.SURVIVAL_LIMIT - 240, "Without combat time, countdowns leave room for battle.")
-	var timed_out := Sim.new()
-	timed_out.restore(game.snapshot())
-	timed_out.tick = Rules.SURVIVAL_LIMIT - 2
-	timed_out.step()
-	expect(timed_out.winner.is_empty(), "The match remains playable until the deadline.")
-	timed_out.step()
-	expect(timed_out.tick == 20 * 60 and timed_out.winner == "hell", "The match ends at 20 minutes when enemies remain.")
+	expect(game.tick == planned, "Wave countdowns use the planned delays.")
+	var extended := Sim.new()
+	extended.restore(game.snapshot())
+	extended.tick = 1199
+	extended.step()
+	expect(extended.tick == 1200 and extended.winner.is_empty(), "No defeat after twenty minutes with invaders alive.")
+	extended.tick = 7199
+	extended.step()
+	var late_save := Sim.new()
+	late_save.restore(extended.snapshot())
+	expect(late_save.tick == 7200 and late_save.winner.is_empty(), "An unfinished two-hour defense can resume.")
+	late_save.traitor = 0
+	late_save._victory()
+	expect(late_save.winner.is_empty(), "The traitor can also continue without a time limit.")
 	var legacy_data := restored.snapshot()
 	legacy_data["version"] = 2
 	legacy_data["next_wave_tick"] = 90
@@ -67,9 +73,9 @@ func _initialize() -> void:
 	for actor in game.actors:
 		if int(actor["owner"]) < 0:
 			actor["hp"] = 0.0
-	game.tick = Rules.SURVIVAL_LIMIT - 1
+	game.tick = 7210
 	game.step()
-	expect(game.winner == "defenders", "Clearing wave 25 with the keep intact wins, including on the deadline tick.")
+	expect(game.winner == "defenders", "Clearing wave 25 after two hours with the keep intact still wins.")
 	restored.fallen[0] = true
 	restored._victory()
 	expect(restored.winner == "hell", "Losing the player's keep ends the defense.")

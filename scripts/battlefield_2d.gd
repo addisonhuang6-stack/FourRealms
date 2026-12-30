@@ -2,7 +2,7 @@ extends Node2D
 
 # 45° azimuth, 30° elevation. Match the orthographic camera in tools/architecture.
 const HALF_TILE := Vector2(34, 17)
-const RISE := 11.0
+const RISE := 15.0
 const TILE := 48
 const MATERIALS := ["grass_a", "grass_b", "grass_c", "road", "bridge", "pass", "sea", "lake", "river", "hell", "cliff"]
 
@@ -11,6 +11,8 @@ var _chunks: Dictionary = {}
 var surface := preload("res://scripts/terrain_surface.gd").new()
 var _map_size := 0
 var contours: Node2D
+var _natural := PackedByteArray()
+static var _grain: Texture2D
 
 static func project(cell: Vector2) -> Vector2:
 	return Vector2((cell.x - cell.y) * HALF_TILE.x, (cell.x + cell.y) * HALF_TILE.y)
@@ -27,6 +29,48 @@ static func atlas() -> Texture2D:
 		_atlas = ImageTexture.create_from_image(_paint_atlas())
 	return _atlas
 
+# One small map texture for the whole battlefield. Mountain normals and
+# shoreline depth are independent of camera movement and chunk boundaries.
+func _landscape(terrain: Array, relief: Array) -> ShaderMaterial:
+	var side := _map_size
+	var depth := PackedInt32Array()
+	depth.resize(side*side)
+	_natural.resize(side*side)
+	_natural.fill(0)
+	for y in side:
+		for x in side:
+			var i := y*side+x
+			var wet: bool = terrain[y][x] in ["lake","sea","river","bridge"]
+			if wet:
+				var north := depth[i-side] if y>0 else side
+				var west := depth[i-1] if x>0 else side
+				depth[i] = 1+mini(north,west)
+			if wet or terrain[y][x]=="mountain":
+				for row in range(maxi(y-1,0),mini(y+2,side)):
+					for col in range(maxi(x-1,0),mini(x+2,side)):
+						_natural[row*side+col]=1
+	var data := Image.create(side,side,false,Image.FORMAT_RGBA8)
+	for y in range(side-1,-1,-1):
+		for x in range(side-1,-1,-1):
+			var i := y*side+x
+			if y<side-1: depth[i]=mini(depth[i],depth[i+side]+1)
+			if x<side-1: depth[i]=mini(depth[i],depth[i+1]+1)
+			var h := float(relief[y][x]) if not relief.is_empty() else 0.0
+			data.set_pixel(x,y,Color(h/24.0,float(terrain[y][x]=="mountain"),float(depth[i]>0),minf(depth[i]/8.0,1.0)))
+	if _grain==null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 709
+		var bytes := PackedByteArray()
+		bytes.resize(128*128*3)
+		for i in bytes.size(): bytes[i] = rng.randi() & 255
+		_grain = ImageTexture.create_from_image(Image.create_from_data(128,128,false,Image.FORMAT_RGB8,bytes))
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://scripts/landscape.gdshader")
+	paint.set_shader_parameter("field", ImageTexture.create_from_image(data))
+	paint.set_shader_parameter("grain", _grain)
+	paint.set_shader_parameter("grass_span",1.0/MATERIALS.size())
+	return paint
+
 func setup(terrain: Array, relief: Array = []) -> void:
 	z_index = -2
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -36,10 +80,12 @@ func setup(terrain: Array, relief: Array = []) -> void:
 	for child in get_children():
 		child.queue_free()
 	var sheet := atlas()
+	var paint := _landscape(terrain,relief)
 	for y in range(0, _map_size, 12):
 		for x in range(0, _map_size, 12):
 			var chunk := MeshInstance2D.new()
 			chunk.texture = sheet
+			chunk.material = paint
 			chunk.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			var area := Rect2i(x, y, mini(12, _map_size - x), mini(12, _map_size - y))
 			chunk.mesh = _terrain_mesh(terrain, area)
@@ -53,7 +99,8 @@ func setup(terrain: Array, relief: Array = []) -> void:
 func _draw_contours() -> void:
 	# Each half level can cross at most two edges of one triangle. The lines are
 	# batched by height and drawn below the fog. They stay cached while panning.
-	var lines := [PackedVector2Array(), PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	var lines: Array[PackedVector2Array] = []
+	for i in ceili(surface.max_height): lines.append(PackedVector2Array())
 	for y in range(_map_size):
 		for x in range(_map_size):
 			var i := y * surface.side + x
@@ -70,7 +117,7 @@ func _draw_contours() -> void:
 						var hb := surface.corner(b.x,b.y)
 						if (ha > h) == (hb > h): continue
 						lines[band].append(elevate(Vector2(a).lerp(Vector2(b),(h-ha)/(hb-ha)), h))
-	for band in range(4):
+	for band in lines.size():
 		if lines[band].size() < 2: continue
 		contours.draw_multiline(lines[band], Color("2b221eab"), 3.0)
 		contours.draw_multiline(lines[band], Color("99e3da") if band == 0 else Color("fce3a1"), 1.3)
@@ -103,8 +150,6 @@ func _terrain_mesh(terrain: Array, area: Rect2i) -> ArrayMesh:
 	for cell in order:
 		var kind := str(terrain[cell.y][cell.x])
 		_diamond(vertices, colors, uvs, indices, cell, _material(kind, cell))
-		if kind == "mountain": _outcrop(cell, vertices, colors, uvs, indices)
-		if kind in ["river", "sea", "lake"]: _shore(terrain, cell, vertices, colors, uvs, indices)
 		if kind not in ["road", "pass", "bridge"]: _join_roads(terrain, cell, vertices, colors, uvs, indices)
 	return _mesh(vertices, colors, uvs, indices)
 
@@ -130,58 +175,13 @@ func _join_roads(terrain: Array, cell: Vector2i, vertices: PackedVector2Array, c
 		uvs.append_array([_map_uv(uv, origin), _map_uv(uv, origin + offsets[i]), _map_uv(uv, origin + offsets[(i+3)%4])])
 		indices.append_array([start, start+1, start+2])
 
-func _shore(terrain: Array, cell: Vector2i, vertices: PackedVector2Array, colors: PackedColorArray, uvs: PackedVector2Array, indices: PackedInt32Array) -> void:
-	var corners := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
-	var directions := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
-	var center := project(Vector2(cell)+Vector2(.5,.5))
-	for i in range(4):
-		var next: Vector2i = cell + directions[i]
-		if not Rect2i(0,0,_map_size,_map_size).has_point(next): continue
-		if terrain[next.y][next.x] in ["river","sea","lake","bridge"]: continue
-		var a := project(Vector2(cell + corners[i]))
-		var b := project(Vector2(cell + corners[(i+1)%4]))
-		var rect := _uv_rect("pass")
-		var size := .16 + posmod(hash(next), 7) * .021
-		var c := b.lerp(center,size)
-		var d := a.lerp(center,size)
-		var start := vertices.size()
-		vertices.append_array([a,b,c,d])
-		colors.append_array([Color("95805b"),Color("c4b981"),Color("f7dfa8"),Color("ffe9ba")])
-		uvs.append_array([_map_uv(rect, Vector2.ZERO), _map_uv(rect, Vector2.RIGHT), _map_uv(rect, Vector2(1,.27)), _map_uv(rect, Vector2(0,.27))])
-		indices.append_array([start,start+1,start+2,start,start+2,start+3])
-		start = vertices.size()
-		var white := _map_uv(_uv_rect("river"), Vector2(.33,.51))
-		vertices.append_array([d,c,b.lerp(center,.54),a.lerp(center,.54)])
-		colors.append_array([Color(2.6,1.7,1.35,.9), Color(2.6,1.7,1.35,.9),Color(1,1.2,1,.0),Color(1,1.2,1,.0)])
-		uvs.append_array([white,white,white,white])
-		indices.append_array([start,start+1,start+2,start,start+2,start+3])
-
-func _outcrop(cell: Vector2i, vertices: PackedVector2Array, colors: PackedColorArray, uvs: PackedVector2Array, indices: PackedInt32Array) -> void:
-	# Faceted rock faces embedded in the terrain mesh, with no individual nodes.
-	var seed_value := posmod(hash(cell), 983)
-	if seed_value % 5 == 0: return
-	var midpoint := Vector2(cell) + Vector2(.42 + (seed_value % 9)*.02, .48)
-	var center := elevate(midpoint, surface.sample(midpoint))
-	var rect := _uv_rect("cliff")
-	var scale_xy := Vector2(.65 + .04*(seed_value%9), .58 + .05*(seed_value%8))
-	var points := [Vector2(-24,2), Vector2(-9,-12), Vector2(10,-11), Vector2(23,4), Vector2(5,17), Vector2(-13,12)]
-	var crest := center + Vector2(seed_value % 10 - 4, -8 - seed_value % 9) * scale_xy
-	var shades := [1.18, 1.24, .84, .72, .89, 1.06]
-	for j in range(6):
-		var start := vertices.size()
-		var tone: float = shades[j]
-		var tint := Color(tone,tone,tone)
-		vertices.append_array([crest,center + points[j] * scale_xy,center + points[(j+1)%6] * scale_xy])
-		colors.append_array([tint * 1.22, tint * .78, tint * .98])
-		uvs.append_array([_map_uv(rect,Vector2(.5,.1)),_map_uv(rect,Vector2(.1,.8)),_map_uv(rect,Vector2(.9,.7))])
-		indices.append_array([start,start+1,start+2])
-
 func _diamond(vertices: PackedVector2Array, colors: PackedColorArray, uvs: PackedVector2Array, indices: PackedInt32Array, cell: Vector2i, material: String) -> void:
 	var corners: Array[Vector2] = [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
 	var uv_corners: Array[Vector2] = [Vector2(0.5, 0), Vector2(1, 0.5), Vector2(0.5, 1), Vector2(0, 0.5)]
 	var rect := _uv_rect(material)
 	var meadow := material.begins_with("grass")
 	if meadow: uv_corners=corners
+	var natural := _natural[cell.y*_map_size+cell.x] and (meadow or material in ["cliff","river","lake","sea"])
 	var start := vertices.size()
 	for i in range(4):
 		var vertex := cell + Vector2i(corners[i])
@@ -195,7 +195,7 @@ func _diamond(vertices: PackedVector2Array, colors: PackedColorArray, uvs: Packe
 		if material not in ["sea", "river", "lake", "bridge"]:
 			shade *= Color(surface.light[index], surface.light[index], surface.light[index])
 		colors.append(shade)
-		uvs.append(_map_uv(rect, uv_corners[i]))
+		uvs.append(Vector2(vertex)+Vector2(2,0) if natural else _map_uv(rect, uv_corners[i]))
 	indices.append_array([start, start + 1, start + 2, start, start + 2, start + 3])
 
 func _material(kind: String, cell: Vector2i) -> String:

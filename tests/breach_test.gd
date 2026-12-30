@@ -118,7 +118,7 @@ func dispatch() -> void:
 			total += int(p.total)
 			elapsed += int(p.delay)
 			if n > 1: delays[p.delay] = true
-		check(delays.size() == 3 and elapsed <= C.SURVIVAL_LIMIT-240, "Three preparation lengths and four minutes of cleanup for seed %d" % seed_value)
+		check(delays.size() == 3 and delays.has_all(C.WAVE_DELAYS), "All three strength-based intervals appear for seed %d" % seed_value)
 		check(total >= 1000, "Larger forces for seed %d" % seed_value)
 		print("ROSTER ",seed_value," total=",total," total countdown time=",elapsed)
 	g.tick = C.OPENING_DELAY

@@ -7,6 +7,7 @@ const BattleSprite = preload("res://scripts/battle_sprite.gd")
 const FogLayer = preload("res://scripts/fog_layer.gd")
 const Town = preload("res://scripts/town.gd")
 const DEFAULT_ZOOM := 0.92
+const OVERVIEW_ZOOM := 0.103
 var firing_range: Node2D
 var range_key := []
 var scenery
@@ -254,7 +255,11 @@ func _move_camera(pan: Vector2) -> void:
 
 func _zoom(factor: float, screen: Vector2) -> void:
 	var before := screen_to_world(screen)
-	camera.zoom = Vector2.ONE * clampf(camera.zoom.x * factor, .24, 2.1)
+	camera.zoom = Vector2.ONE * clampf(camera.zoom.x * factor, OVERVIEW_ZOOM, 2.1)
+	if is_equal_approx(camera.zoom.x,OVERVIEW_ZOOM):
+		# Leave the top row clear of the resource strip.
+		focus_cell(Vector2.ONE * (Catalog.CENTER + .5 - 42.0/(2*Battlefield.HALF_TILE.y*OVERVIEW_ZOOM)))
+		return
 	camera.force_update_scroll()
 	_move_camera(before - screen_to_world(screen))
 
@@ -1061,7 +1066,7 @@ func load_game() -> void:
 	hud.announced_tier = game.tech_tier[0]
 	var old_camera: Vector3 = data.get("camera", Vector3(34, 0, 34))
 	camera.position = data.get("camera_2d", Battlefield.project(Vector2(old_camera.x, old_camera.z) / 4.0))
-	camera.zoom = Vector2.ONE * clampf(float(data.get("zoom_2d", 21.0 / float(data.get("zoom", 21.0)))), .24, 2.1)
+	camera.zoom = Vector2.ONE * clampf(float(data.get("zoom_2d", 21.0 / float(data.get("zoom", 21.0)))), OVERVIEW_ZOOM, 2.1)
 	camera.force_update_scroll()
 	speed = data.get("speed",1.0) if data.get("speed",1.0) in SPEEDS else 1.0
 	paused = true
@@ -1101,6 +1106,14 @@ func clear_match_visuals() -> void:
 func restart_match() -> void:
 	_start_world(game.seed_value, game.kingdoms.duplicate(), game.traitor, game.survival)
 	hud.enter_match()
+
+func roll_map_seed() -> int:
+	# Only the New Game button rolls. Restart, replay and load use the
+	# resolved number. Exclude the current world on consecutive rolls.
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var value := rng.randi_range(0,999998)
+	return value+1 if value>=game.seed_value else value
 
 func new_match(seed: int,kingdom: String,random_role: bool, as_traitor: bool = false) -> void:
 	var rng =RandomNumberGenerator.new();rng.seed=seed

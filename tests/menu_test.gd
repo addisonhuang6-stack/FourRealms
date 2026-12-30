@@ -150,7 +150,18 @@ func run():
 	await settle()
 	expect(h.page=="title","Escape goes back to title")
 	await press("New Game")
+	var seed_box: LineEdit = h.overlay_box.find_child("MapSeed",true,false)
+	expect(seed_box.text.is_empty() and seed_box.placeholder_text=="Random","Blank seed means a new random world")
+	seed_box.text="1234567"
+	seed_box.text_changed.emit(seed_box.text)
+	expect(get_button(h,"Start Defense").disabled,"Reject out of range seeds")
+	seed_box.clear()
+	seed_box.text_changed.emit("")
+	var initial = m.game.seed_value
 	await press("Start Defense")
+	var map_seed: int = m.game.seed_value
+	var map_data = m.game.terrain.duplicate(true)
+	expect(map_seed!=initial and map_seed>=0 and map_seed<=999999,"Start rolls a concrete map seed")
 	expect(not m.paused and m.speed==1.5 and not h.backdrop.visible and h.prompt.visible,"Default speed and first order")
 	await field_guide()
 	var gate=await pick_gate()
@@ -165,9 +176,11 @@ func run():
 		m.controls.groups[1]=[m.game.actors[0].id]
 		m.arm_build("wall")
 		await press("Menu")
+		var current = h.overlay_box.find_child("CurrentSeed",true,false)
+		expect(str(map_seed) in current.text,"Pause shows the current seed")
 		await press("Restart Match")
 		await press("Restart Now")
-		expect(m.game.kingdoms==roster and m.game.traitor==role and m.game.seed_value==3,"Same setup on restart")
+		expect(m.game.kingdoms==roster and m.game.traitor==role and m.game.seed_value==map_seed and m.game.terrain==map_data,"Restart preserves the randomly generated map")
 		expect(not m.paused and m.game.tick<=1 and m.game.winner.is_empty(),"Restart unpauses fresh world")
 		expect(m.controls.groups.is_empty() and m.armed_build=="" and m.selected_id==-1 and not h.modal_scrim.visible,"No stale interaction")
 		expect(m.game._structure_at(15,10).hp>0,"Rebuilt original gate")
@@ -201,8 +214,21 @@ func run():
 	await press("Leave Match")
 	expect(h.page=="title" and h.backdrop.visible and m.paused,"Return to title from a match")
 	await press("New Game")
+	var replay: LineEdit = h.overlay_box.find_child("MapSeed",true,false)
+	expect(replay.text.is_empty(),"New Game resets to Random")
+	replay.text = str(map_seed)
+	replay.text_changed.emit(replay.text)
 	await press("Start Defense")
+	expect(m.game.seed_value==map_seed and m.game.terrain==map_data,"Manual seed reproduces the same world")
 	expect(not h.overlay.visible and not m.paused and m.game.wave==0,"Re-enter from menu")
+	m.paused=true
+	m._zoom(.01,Vector2(800,450))
+	for base in m.Catalog.CORNERS:
+		var keep_screen = m.world_to_screen(m._visual_pos(base.x+.5,base.y+.5))
+		expect(m.get_viewport_rect().has_point(keep_screen) and keep_screen.y>100,"Full zoom fits all four kingdoms below the resource strip")
+	m.game.tick=3671
+	h.refresh()
+	expect("1:01:11" in h.time_label.text and h.time_label.modulate == Color.WHITE,"Elapsed time keeps counting after an hour")
 	m.queue_free()
 	await settle()
 	print("MENU_TEST checks=",checks," failed=",failed)

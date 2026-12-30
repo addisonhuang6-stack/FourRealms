@@ -2,6 +2,7 @@ extends SceneTree
 
 const Sim = preload("res://scripts/match_sim.gd")
 const Rules = preload("res://scripts/catalog.gd")
+const Land = preload("res://scripts/watershed.gd")
 const Field = preload("res://scripts/battlefield_2d.gd")
 
 var checks := 0
@@ -14,38 +15,53 @@ func expect(ok: bool, message: String) -> void:
 		push_error("FAIL: " + message)
 
 func _initialize() -> void:
-	for seed_value in [1, 3, 7, 11, 21]:
+	for seed_value in [0,1,3,7,11,21,132,138,139,154,999999]:
 		var game := Sim.new()
 		game.setup(seed_value, ["frank", "byzantine", "arab", "ming"], 2, true)
+		var land := Land.new()
+		land.terrain = game.terrain
+		var ridges := land.regions(["mountain"],true)
+		var lakes := land.regions(["lake"])
+		var water := land.regions(["sea","lake","river","bridge"])
+		var peaks := []
+		for chain in ridges:
+			var high := 0
+			for p in chain: high = maxi(high,game.height_at(p.x,p.y))
+			peaks.append(high)
+		expect(ridges.size()==4 and ridges[0].size()>2*ridges[1].size(),"One main range and three secondary ranges on seed %d" % seed_value)
+		expect(peaks[0]>=12 and peaks.min()>=7,"High summits on every chain")
+		expect(game.terrain.all(func(row):return not row.has("pass")),"No passes carved in the mountains")
+		expect(lakes.size()==6 and lakes[0].size()>=180 and lakes.back().size()<=100,"Both large and small connected lake basins")
+		expect(water.size()==5,"Five drainage networks on seed %d" % seed_value)
+		for body in water:
+			var types := {}
+			for cell in body: types[game.terrain[cell.y][cell.x]]=true
+			expect(types.has_all(["sea","lake","river"]), "No isolated lake, channel or mouth")
+		for seat in range(4):
+			var home: Vector2i = Rules.CORNERS[seat]
+			expect(game.terrain[home.y][home.x]=="grass" and game.height_at(home.x,home.y)==1,"Safe level start")
+			var route: Array = game.field_grid.get_id_path(Vector2i.ONE*Rules.CENTER,home)
+			expect(not route.is_empty() and route.all(func(p):return game.terrain[p.y][p.x] not in ["mountain","sea","lake"]), "Natural land route from center to keep on seed %s" % seed_value)
 		var sea := 0
-		var low := 99
-		var high := 0
-		var inland := 0
-		for y in range(Rules.SIZE):
-			for x in range(Rules.SIZE):
-				if str(game.terrain[y][x]) == "sea":
-					sea += 1
-					if mini(mini(x, y), mini(Rules.SIZE - 1 - x, Rules.SIZE - 1 - y)) > 8:
-						inland += 1
-				var level: int = game.height_at(x, y)
-				low = mini(low, level)
-				high = maxi(high, level)
-		var bodies := _bodies(game)
-		var largest := 0
-		for body in bodies:
-			largest = maxi(largest, body)
-		expect(float(sea) / float(Rules.SIZE * Rules.SIZE) <= 0.45, "Seed %d sea stays within 45 percent, got %d" % [seed_value, sea])
-		expect(bodies.size() >= 3, "Seed %d spreads water into at least 3 bodies, got %d" % [seed_value, bodies.size()])
-		expect(float(largest) / float(Rules.SIZE * Rules.SIZE) <= 0.16, "Seed %d largest water body is %d" % [seed_value, largest])
-		expect(inland > 0, "Seed %d has water away from the border" % seed_value)
-		expect(high - low >= 2, "Seed %d relief runs from %d to %d" % [seed_value, low, high])
-		expect(str(game.terrain[8][8]) == "grass" and game.height_at(8, 8) == 1, "Seed %d keeps the town flat" % seed_value)
+		var inland := false
+		for y in Rules.SIZE:
+			for x in Rules.SIZE:
+				if game.terrain[y][x]=="sea":
+					sea+=1
+					if mini(mini(x,y),mini(192-x,192-y))>8: inland=true
+		expect(sea<=Rules.SIZE*Rules.SIZE*.45 and inland,"Coastal waters stay bounded and extend inland")
+		expect(water[0].size()<=Rules.SIZE*Rules.SIZE*.16,"No oversized water body")
+	var siege := Sim.new()
+	siege.setup(3,["frank","byzantine","arab","ming"],2,false)
+	expect(siege.terrain.all(func(row):return not row.has("pass")),"Legacy roads do not cut peaks either")
+	for route in siege.siege_paths:
+		expect(route.all(func(p):return siege.terrain[p.y][p.x]!="mountain"),"Siege column goes around the range")
 	var roundtrip := Sim.new()
 	roundtrip.setup(3, ["frank", "byzantine", "arab", "ming"], 2, true)
 	var copy := Sim.new()
 	copy.restore(roundtrip.snapshot())
-	expect(copy.height_at(40, 40) == roundtrip.height_at(40, 40), "Heights survive a save")
-	expect(str(copy.terrain[40][40]) == str(roundtrip.terrain[40][40]), "Terrain survives a save")
+	expect(copy.heights == roundtrip.heights, "Heights survive a save")
+	expect(copy.terrain == roundtrip.terrain, "Terrain survives a save")
 	var mesh := Field.new()
 	mesh.setup(roundtrip.terrain, roundtrip.heights)
 	expect(mesh.get_child_count() > 10, "Elevated terrain mesh builds")
@@ -103,35 +119,6 @@ func _diamond(image: Image, center: Vector2, reach: int, rise: int, color: Color
 			if px < 0 or py < 0 or px >= image.get_width() or py >= image.get_height():
 				continue
 			image.set_pixel(px, py, color)
-
-func _bodies(game: RefCounted) -> Array[int]:
-	var seen := {}
-	var sizes: Array[int] = []
-	for y in range(Rules.SIZE):
-		for x in range(Rules.SIZE):
-			var kind := str(game.terrain[y][x])
-			if kind != "sea" and kind != "lake":
-				continue
-			var start := Vector2i(x, y)
-			if seen.has(start):
-				continue
-			var stack: Array[Vector2i] = [start]
-			seen[start] = true
-			var count := 0
-			while not stack.is_empty():
-				var cell: Vector2i = stack.pop_back()
-				count += 1
-				for nxt in [Vector2i(cell.x + 1, cell.y), Vector2i(cell.x - 1, cell.y), Vector2i(cell.x, cell.y + 1), Vector2i(cell.x, cell.y - 1)]:
-					if nxt.x < 0 or nxt.y < 0 or nxt.x >= Rules.SIZE or nxt.y >= Rules.SIZE or seen.has(nxt):
-						continue
-					var next_kind := str(game.terrain[nxt.y][nxt.x])
-					if next_kind != "sea" and next_kind != "lake":
-						continue
-					seen[nxt] = true
-					stack.append(nxt)
-			if count >= 8:
-				sizes.append(count)
-	return sizes
 
 func test_surface(field: Node2D, game: RefCounted) -> void:
 	var model: RefCounted = field.surface

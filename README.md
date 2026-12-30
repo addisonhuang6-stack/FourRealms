@@ -4,7 +4,9 @@ An angled 2.5D real-time defense game, made with Godot 4.7.2.
 
 ## Start
 
-Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select **New Game**, then choose your role, kingdom, map seed and speed. **How to Play** explains the opening. The default is 1.5×. The 20-minute game clock takes 13 minutes 20 seconds of active play at this speed. You can switch between 1×, 1.5×, 2× and 4× during a match.
+Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select **New Game**, then choose your role, kingdom, map seed and speed. **How to Play** explains the opening. The default is 1.5×. Survival has no time limit. The wave clock shows elapsed game time. You can switch between 1×, 1.5×, 2× and 4× during a match.
+
+Leave **Map seed** blank for a fresh random map. Enter a number from 0 through 999999 to reproduce a map from this version. The pause menu and results show the actual seed. Restarting or choosing **Play Again** retains it. Loading a saved game preserves its original terrain.
 
 Use **Menu → Restart Match → Restart Now** for a fresh start with the same settings. **Play Again** also restarts directly from the result. Choose **Main Menu** to switch kingdoms. Restarting leaves the last F5 save intact. **Continue Last Save** loads it paused.
 
@@ -79,6 +81,10 @@ Start a new survival match to get the 14×14 town. Existing saves keep their bui
 
 ## Reading the battlefield
 
+One main mountain range and three secondary ranges shape the land. Six lakes of different sizes link the rivers that descend from the mountains to five coastal outlets. Two streams share an outlet after a confluence. Ground armies travel around the ranges. No road builder or route repair can cut through them. Snow and exposed rock mark the high ground on both the battlefield and minimap.
+
+Scroll all the way out to see the entire map within the limits of your current visibility. Press **H** to return home.
+
 Open **Field Atlas** from the start or pause menu. Select **Units** to compare the silhouettes, training sites and base stats of all 20 human units. Browse the 18 building types in all three cultures, two Hell fortifications and three road pieces. Gold and silver mines and markets are available in survival. The Smithy, Storehouse and Siege Yard now work in survival. Docks are for legacy siege games.
 
 The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° heading for 2∶1 diamonds. Local roads link the keep, gates and workplaces. They follow the current town layout and give no speed bonus. The plot preview shows the final footprint and platform height. Sloping sites have a horizontal foundation with a retaining wall on the downhill side. Press **Shift + L** to show or hide contour lines. Teal marks the lowland boundary. Gold lines separate higher slopes. One elevation level adds 0.45 tiles of sight to the existing vision radius. Placement shows the height of the anchor cell and the corresponding sight bonus. Terrain type controls travel speed.
@@ -94,9 +100,9 @@ The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° 
 
 The opening lasts 30 game seconds. Wave 1 sends seven enemies toward each kingdom. From then on, the countdown starts once the required share of the current wave is dead. The default is 90%. The traitor can set any whole percentage from 80 to 100. For example, with 28 enemies and an 80% threshold, the timer starts on the 23rd defeat. The remaining five can still fight. Earlier survivors and extra rift troops do not affect the new wave’s quota.
 
-**Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. They march quickly in open country and slow down for the assault. Ground troops navigate around mountains, seas and lakes. A narrow pass or bridge connects an otherwise isolated town. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
+**Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. They march quickly in open country and slow down for the assault. Ground troops navigate around mountains, seas and lakes. Troops go around a ridge at their usual pace. Bridges can connect towns across water. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
 
-The right panel tracks clearance and switches to a countdown when the threshold is met. The 20-minute deadline stays in effect. Wave 25 requires clearing every surviving invader.
+The right panel tracks clearance and switches to a countdown when the threshold is met. Wave 25 requires clearing every surviving invader.
 
 | Upcoming strength | Threat points across four formations | Countdown after clearance |
 |---|---:|---:|
@@ -108,7 +114,7 @@ An Ember counts for one point, an Iron Ram for four and the Tidelord for sixteen
 
 **Guard the breach.** Ground troops can reroute through a nearby opening. They engage defenders in reach, then attack buildings along the way to the keep. They only stop to batter walls, corners and gates that block their route. A second ring can slow them down. Visible invaders make the buildings that hide them fade temporarily.
 
-- **Defender** — Keep your city alive and clear all 25 waves before time expires. One computer kingdom is a traitor. If an ally falls, its future column marches on you until an army order overrides the route.
+- **Defender** — Keep your city alive and clear all 25 waves. One computer kingdom is a traitor. If an ally falls, its future column marches on you until an army order overrides the route.
 - **Traitor** — Protect your own city while bringing down two rival keeps. Your troops still defend your city. The Hell army can also destroy you if you neglect your own defenses.
 
 ### War Council

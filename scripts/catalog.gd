@@ -41,7 +41,6 @@ const ELITE_TINT := {
 	"hell-pyre": Color("ff9463"), "hell-harrier": Color("86e8ff"),
 	"hell-crusher": Color("ffd483"), "hell-reaver": Color("dc9dff"),
 }
-const SURVIVAL_LIMIT := 20 * 60
 const TIDE_EVERY := 150
 const DOOM := 25 * 60
 const COUNCILS: Array[int] = [600, 1200]

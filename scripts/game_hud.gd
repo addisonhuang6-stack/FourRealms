@@ -1227,12 +1227,14 @@ func refresh() -> void:
 	economy_label.tooltip_text="Harvest every %ds"%g.harvest_period()+ore_cargo
 	var food_low: bool = int(g.food[0]) < 40 and food_in < food_eat
 	economy_label.modulate=RED if gold_rate < 0 or food_low else Color.WHITE
-	var left = maxi(0,int(g.doom)-int(g.tick));time_label.text="Doom  %02d:%02d"%[left/60,left%60]
 	if g.survival:
-		left = maxi(0, host.Catalog.SURVIVAL_LIMIT - int(g.tick))
 		var wave_text := "Wave %02d / %02d" % [g.wave, host.Catalog.WAVE_COUNT] if g.wave > 0 else "Prepare"
-		time_label.text = "%s · %02d:%02d" % [wave_text, left / 60, left % 60]
-	time_label.modulate = RED if left < (60 if g.survival else 180) else Color.WHITE
+		time_label.text = "%s · %s" % [wave_text,_elapsed(g.tick)]
+		time_label.modulate = Color.WHITE
+	else:
+		var left := maxi(0, int(g.doom) - int(g.tick))
+		time_label.text = "Doom  %02d:%02d" % [left/60,left%60]
+		time_label.modulate = RED if left<180 else Color.WHITE
 	pause_button.text="Resume   `" if host.paused else "Pause   `"
 	for i in range(speed_buttons.size()):speed_buttons[i].modulate=TEAL if host.speed==host.SPEEDS[i] else Color.WHITE
 	if seat==0:
@@ -1582,11 +1584,15 @@ func show_atlas() -> void:
 	atlas.choose_group(atlas.section)
 	atlas.show()
 
+static func _elapsed(seconds: int) -> String:
+	if seconds >= 3600: return "%d:%02d:%02d" % [seconds/3600, seconds/60%60, seconds%60]
+	return "%02d:%02d" % [seconds/60, seconds%60]
+
 func show_start() -> void:
 	clear_overlay("setup")
 	apply_country("frank")
 	overlay_box.add_child(label("New Game",30,GOLD))
-	overlay_box.add_child(wrapped_label("25 waves   ·   Up to 20 game minutes   ·   Change speed anytime", 15, MUTED))
+	overlay_box.add_child(wrapped_label("25 waves   ·   No time limit   ·   Change speed anytime", 15, MUTED))
 	overlay_box.add_child(label("Your role", 13, GOLD))
 	var role := OptionButton.new()
 	role.name = "Role"
@@ -1608,8 +1614,17 @@ func show_start() -> void:
 		banner.text=S.BANNERS[preview_country]
 		apply_country(preview_country)
 	)
-	var seed_row = HBoxContainer.new();overlay_box.add_child(seed_row);seed_row.add_child(label("Map seed",13,MUTED))
-	var seed_input = SpinBox.new();seed_input.min_value=1;seed_input.max_value=999999;seed_input.value=3;seed_row.add_child(seed_input)
+	var seed_row := HBoxContainer.new()
+	overlay_box.add_child(seed_row)
+	var seed_title := label("Map seed",14,GOLD)
+	seed_row.add_child(seed_title)
+	var seed_input := LineEdit.new()
+	seed_input.name = "MapSeed"
+	seed_input.placeholder_text = "Random"
+	seed_input.tooltip_text = "Leave blank for a random map or enter a number from 0 to 999999."
+	seed_input.clear_button_enabled = true
+	seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_row.add_child(seed_input)
 	seed_row.add_child(label("   Speed",14,GOLD))
 	var pace := OptionButton.new()
 	for factor in host.SPEEDS:
@@ -1618,8 +1633,15 @@ func show_start() -> void:
 	seed_row.add_child(pace)
 	var play := button("Start Defense", func():
 		host.speed = host.SPEEDS[pace.selected]
-		host.new_match(int(seed_input.value), ["frank","byzantine","arab","persian","sengoku","ming"][kingdom.selected], false, role.selected == 1)
+		var map_id: int = host.roll_map_seed() if seed_input.text.strip_edges().is_empty() else int(seed_input.text.strip_edges())
+		host.new_match(map_id, ["frank","byzantine","arab","persian","sengoku","ming"][kingdom.selected], false, role.selected == 1)
 		enter_match()
+	)
+	seed_input.text_changed.connect(func(input: String):
+		var value := input.strip_edges()
+		play.disabled = not (value.is_empty() or (value.is_valid_int() and value.length()<=6 and int(value)>=0))
+		seed_title.text = "Enter 0–999999" if play.disabled else "Map seed"
+		seed_title.modulate = RED if play.disabled else Color.WHITE
 	)
 	var choose_role := func(index: int):
 		if index == 0:
@@ -1669,7 +1691,14 @@ func _save_from_menu() -> void:
 
 func _pause_menu() -> void:
 	clear_overlay("pause")
-	overlay_box.add_child(label("Paused",28,GOLD))
+	var title_row := HBoxContainer.new()
+	overlay_box.add_child(title_row)
+	var title := label("Paused",28,GOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+	var seed_text := label("Map seed   %d" % host.game.seed_value,16,MUTED)
+	seed_text.name = "CurrentSeed"
+	title_row.add_child(seed_text)
 	var resume := button("Resume",func():overlay.hide();host.paused=false)
 	overlay_box.add_child(resume)
 	resume.grab_focus()
@@ -1685,7 +1714,7 @@ func _pause_menu() -> void:
 		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		guides.add_child(entry)
 	overlay_box.add_child(button("Main Menu",_confirm_leave.bind(false)))
-	var goal := "Hold the keep and clear all 25 waves within 20 minutes." if host.game.survival else "Break a gate with silver siege, keep three kingdoms in the inner court, drop the shield, then destroy the Hell keep."
+	var goal := "Hold the keep and clear all 25 waves. No time limit." if host.game.survival else "Break a gate with silver siege, keep three kingdoms in the inner court, drop the shield, then destroy the Hell keep."
 	if host.game.survival and host.game.traitor == 0:
 		goal = "Keep your own city alive and bring down two rivals. Use Intel to forge reports and set the threshold. Direct all enemies from wave 21."
 	overlay_box.add_child(wrapped_label(goal, 16, MUTED))
@@ -1700,7 +1729,7 @@ func show_result() -> void:
 		overlay_box.add_child(label(title if victorious else "Defeat", 32, GOLD if victorious else RED))
 		overlay_box.add_child(label("Traitor · %s" % host.Catalog.SEAT_NAME[host.game.traitor], 16, MUTED))
 		overlay_box.add_child(wrapped_label(host.game.win_reason, 20))
-		overlay_box.add_child(label("Reached wave %d of %d" % [host.game.wave, host.Catalog.WAVE_COUNT], 16, MUTED))
+		overlay_box.add_child(label("Wave %d of %d   ·   %s elapsed   ·   Seed %d" % [host.game.wave, host.Catalog.WAVE_COUNT, _elapsed(host.game.tick),host.game.seed_value], 16, MUTED))
 		overlay_box.add_child(button("Play Again", host.restart_match))
 		overlay_box.add_child(button("Main Menu",show_title))
 		overlay_box.add_child(button("View the Field", func(): overlay.visible = false))

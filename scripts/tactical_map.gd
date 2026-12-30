@@ -5,7 +5,7 @@ var terrain_texture: ImageTexture
 var fog_texture: ImageTexture
 var fog_serial := -1
 var fog_image: Image
-const COLORS := {"grass":Color("415847"),"road":Color("c4a772"),"bridge":Color("d5bd8a"),"pass":Color("968570"),"mountain":Color("6e767a"),"sea":Color("204459"),"lake":Color("305a6a"),"river":Color("397387"),"hell":Color("783c32")}
+const COLORS := {"grass":Color("415847"),"road":Color("c4a772"),"bridge":Color("d5bd8a"),"pass":Color("968570"),"mountain":Color("6e767a"),"sea":Color("174e72"),"lake":Color("227197"),"river":Color("4cb0c8"),"hell":Color("783c32")}
 const SEATS := [Color("80c6ff"),Color("e39481"),Color("e9b66f"),Color("b3c484")]
 
 func paint_cells(cells: Array) -> void:
@@ -32,8 +32,14 @@ func setup(owner_node: Node2D) -> void:
 	var image = Image.create(span, span, false, Image.FORMAT_RGB8)
 	for y in range(span):
 		for x in range(span):
-			var tint: Color = COLORS.get(str(host.game.terrain[y][x]), Color.GRAY)
-			tint = tint.lightened(0.035 * float(host.game.height_at(x, y)))
+			var kind: String = host.game.terrain[y][x]
+			var tint: Color = COLORS.get(kind, Color.GRAY)
+			var h: int = host.game.height_at(x,y)
+			if kind=="mountain":
+				var slope: float = host.game.height_at(x+1,y)-host.game.height_at(x,y+1)
+				tint = Color("746952").lerp(Color("f4f5ef"),smoothstep(4,14,h)).lightened(clampf(.08*slope,-.25,.25))
+			else:
+				tint = tint.lightened(0.035*h)
 			image.set_pixel(x, y, tint)
 	terrain_texture = ImageTexture.create_from_image(image)
 

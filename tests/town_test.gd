@@ -142,6 +142,15 @@ func blocked_valley() -> void:
 	expect(path.any(func(p):return p.x==45 and g.terrain[p.y][45]=="bridge"),"Isolated towns are reachable over a real bridge")
 	expect(path.all(func(p):return g.terrain[p.y][p.x] not in ["sea","lake","mountain"]),"No marching through solid terrain")
 
+	# Even a completely closed test barrier must survive the island repair.
+	for y in range(C.SIZE): g.terrain[y][45] = "mountain"
+	g._prepare_tactical_grids()
+	expect(g.terrain.all(func(row):return row[45]=="mountain"),"A sealed range cannot be excavated by the bridge builder")
+	g._spawn_actor(-1,"hell-ember",96.5,96.5,1)
+	var unit: Dictionary = g.actors.back()
+	Army.retarget(g,unit,0)
+	expect(unit.lane==1 and not unit.has("return_path"),"An impossible retarget cannot tunnel through a mountain")
+
 func arrow_towers() -> void:
 	var g=fresh()
 	var tower: Dictionary=g._structure_at(15,8)

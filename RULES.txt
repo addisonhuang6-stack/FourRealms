@@ -37,7 +37,7 @@ Each kingdom starts with 200 gold, 20 silver, and 0 ore. The population cap is 1
 
 The map is 193 by 193, four times the area of the original 97 by 97 map. The corner keeps are at (8,8), (184,8), (8,184), and (184,184). The Hell city is centered at (96,96) with a radius of 12 cells. That area does not grow, and players cannot build inside it. The inner court has a radius of 5 cells, and the shield uses that area.
 
-Four trunk roads always run from the corners to the Hell gates. A road over a mountain becomes a pass. A road over water becomes a bridge. The two cells around each keep are forced to grass.
+In legacy siege games, four trunk roads connect the corners to the Hell gates. Roads go around mountain ranges and cross rivers on bridges. New survival games have one main mountain range, three secondary ranges and six lakes. Ground troops follow the valleys and never cut through the mountains. The 25-wave defense has no overall time limit.
 
 | Terrain | Infantry | Cavalry | Siege | Ships | Other |
 |---|---|---|---|---|---|

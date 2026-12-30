@@ -105,7 +105,8 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		_prepare_dispatch()
 	doom = Catalog.DOOM
 	terrain = _generate(seed)
-	_prepare_tactical_grids()
+	field_grid = Army.navigation(terrain)
+	Army.connect_towns(field_grid,terrain,heights)
 	for seat in range(4):
 		var corner: Vector2i = Catalog.CORNERS[seat]
 		var packed: Array = _road_and_gate(corner)
@@ -125,7 +126,11 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		lanes.append(lane)
 		var roads := {}
 		if not survival:
-			for cell in outer: roads[cell] = true
+			for cell in outer:
+				roads[cell] = true
+				if _near_corner(cell.x,cell.y,2): continue
+				if terrain[cell.y][cell.x]=="river": terrain[cell.y][cell.x]="bridge"
+				elif terrain[cell.y][cell.x]=="grass": terrain[cell.y][cell.x]="road"
 		road_sets.append(roads)
 		var keep_hp := float(Catalog.BUILDINGS["keep"]["hp"])
 		if kingdoms[seat] == "ming":
@@ -133,6 +138,7 @@ func setup(seed: int, kingdom_list: Array, traitor_seat: int, defend_waves: bool
 		_add_structure(seat, "keep", corner.x, corner.y, keep_hp, Catalog.MAJOR[kingdoms[seat]], -1)
 		var gate := _add_structure(-1, "hell_gate", gate_cell.x, gate_cell.y, float(Catalog.HELL_GATE_HP), "", seat)
 		gates.append(gate)
+	_prepare_tactical_grids(false)
 	hell_keep = _add_structure(-1, "hell_keep", Catalog.CENTER, Catalog.CENTER, float(Catalog.HELL_KEEP_HP), "", -1)
 	for seat in range(4):
 		var keep: Dictionary = _keep(seat)
@@ -1058,8 +1064,8 @@ func _tactical_profile(proto: String) -> String:
 	if Catalog.has_tag(proto, "cavalry"): return "rider"
 	return "militia"
 
-func _prepare_tactical_grids() -> void:
-	if survival:
+func _prepare_tactical_grids(rebuild_field := true) -> void:
+	if rebuild_field:
 		field_grid = Army.navigation(terrain)
 		Army.connect_towns(field_grid,terrain,heights)
 	tactical_grids.clear()
@@ -1389,7 +1395,7 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 	while index < route.size() and elapsed < seconds:
 		var cell: Vector2i = route[index]
 		var factor := Catalog.move_factor(_terrain_at(cell.x, cell.y), proto)
-		if factor <= 0.0 and use_bridged_passes:
+		if factor <= 0.0 and use_bridged_passes and _terrain_at(cell.x,cell.y) in ["river","pass"]:
 			factor = Catalog.move_factor("bridge", proto)
 		if survival and use_bridged_passes and factor > 0.0 and actor.owner < 0:
 			factor = maxf(factor, .93)
@@ -1872,9 +1878,6 @@ func _victory() -> void:
 		elif wave == Catalog.WAVE_COUNT and remaining_invaders() == 0:
 			winner = "defenders"
 			win_reason = "The defenders cleared all 25 waves before two rival keeps fell." if traitor == 0 else "The keep held, and all 25 waves are cleared"
-		elif tick >= Catalog.SURVIVAL_LIMIT:
-			winner = "hell"
-			win_reason = "Time ran out before two rival keeps fell." if traitor == 0 else "The 20 minutes ran out before all 25 waves were cleared"
 		return
 	var down := 0
 	for flag in fallen:
@@ -2800,18 +2803,13 @@ func _dist2(x: int, y: int) -> int:
 	return (x - Catalog.CENTER) * (x - Catalog.CENTER) + (y - Catalog.CENTER) * (y - Catalog.CENTER)
 
 func _road_and_gate(corner: Vector2i) -> Array:
-	var path := _line(corner.x, corner.y, Catalog.CENTER, Catalog.CENTER)
-	var outer: Array[Vector2i] = []
-	var gate := Vector2i(Catalog.CENTER, Catalog.CENTER)
-	var found := false
-	for cell in path:
-		if Catalog.in_hell(cell.x, cell.y):
-			if not found:
-				gate = cell
-				found = true
-		else:
-			outer.append(cell)
-	return [outer, gate]
+	# The gates have fixed positions, but both the old siege roads and the
+	# defensive lanes must travel around the actual ranges.
+	var center := Vector2i.ONE*Catalog.CENTER
+	var outward := (corner-center).sign()
+	var gate := center + outward*8
+	var outer := field_grid.get_id_path(corner,gate+outward)
+	return [outer,gate]
 
 func _line(x0: int, y0: int, x1: int, y1: int) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
@@ -2836,292 +2834,24 @@ func _line(x0: int, y0: int, x1: int, y1: int) -> Array[Vector2i]:
 	return cells
 
 func _generate(seed: int) -> Array:
-	# Height is the relief of the whole map. 0 is a valley, 2 is a walkable hill,
-	# 3 and 4 are cliffed ridges. Water is dug in afterwards, anywhere on the map.
-	var field: Array = []
-	var grid: Array = []
-	for y in range(Catalog.SIZE):
-		var frow: Array = []
-		var grow: Array = []
-		for x in range(Catalog.SIZE):
-			frow.append(_relief(x, y, seed))
-			grow.append("grass")
-		field.append(frow)
-		grid.append(grow)
-	var smooth: Array = []
-	for y in range(Catalog.SIZE):
-		var srow: Array = []
-		for x in range(Catalog.SIZE):
-			var acc := 0.0
-			var n := 0
-			for dy in range(-2, 3):
-				for dx in range(-2, 3):
-					var sx := clampi(x + dx, 0, Catalog.SIZE - 1)
-					var sy := clampi(y + dy, 0, Catalog.SIZE - 1)
-					acc += float(field[sy][sx])
-					n += 1
-			srow.append(acc / float(n))
-		smooth.append(srow)
-	heights = []
-	for y in range(Catalog.SIZE):
-		var hrow: Array = []
-		for x in range(Catalog.SIZE):
-			var sample := float(smooth[y][x])
-			var level := 0
-			if sample >= 0.78:
-				level = 4
-			elif sample >= 0.66:
-				level = 3
-			elif sample >= 0.48:
-				level = 2
-			elif sample >= 0.30:
-				level = 1
-			hrow.append(level)
-		heights.append(hrow)
-	_carve_water(grid, seed)
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			if str(grid[y][x]) != "grass":
-				continue
-			if int(heights[y][x]) >= 3:
-				grid[y][x] = "mountain"
-	_carve_creeks(grid, seed)
-	for corner in Catalog.CORNERS:
-		if survival: break
-		for cell in _line(corner.x, corner.y, Catalog.CENTER, Catalog.CENTER):
-			if Catalog.in_hell(cell.x, cell.y) or _near_corner(cell.x, cell.y, 2):
-				continue
-			var was := str(grid[cell.y][cell.x])
-			if was in ["river", "sea", "lake"]:
-				grid[cell.y][cell.x] = "bridge"
-			elif was == "mountain":
-				grid[cell.y][cell.x] = "pass"
-			else:
-				grid[cell.y][cell.x] = "road"
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			if Catalog.in_hell(x, y):
-				grid[y][x] = "hell"
-			elif _near_corner(x, y, 17 if survival else 5) and str(grid[y][x]) not in ["road", "bridge", "pass"]:
-				grid[y][x] = "grass"
-				heights[y][x] = 1
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			var ground := str(grid[y][x])
-			if ground in ["sea", "lake", "river"]:
-				heights[y][x] = 0
-			elif ground == "bridge":
-				heights[y][x] = 0
-			elif ground == "pass":
-				heights[y][x] = 1
-			elif ground == "hell":
-				heights[y][x] = 1
-			elif ground == "road":
-				heights[y][x] = mini(int(heights[y][x]), 2)
-			if ground in ["grass", "road"] and _near_corner(x, y, 5):
-				heights[y][x] = 1
+	var land := preload("res://scripts/watershed.gd").new()
+	land.generate(seed)
+	heights = land.heights
+	var grid := land.terrain
+	for y in Catalog.SIZE:
+		for x in Catalog.SIZE:
+			if Catalog.in_hell(x,y):
+				grid[y][x]="hell"
+				heights[y][x]=1
+			elif _near_corner(x,y,17 if survival else 5) and grid[y][x]=="grass":
+				heights[y][x]=1
 	return grid
-
-func _relief(x: int, y: int, seed: int) -> float:
-	var broad := _noise_at(x, y, seed, 0.045)
-	var ridge := _noise_at(x, y, seed + 11, 0.09)
-	var grain := _noise_at(x, y, seed + 29, 0.18)
-	return broad * 0.62 + ridge * 0.28 + grain * 0.10
-
-func _noise_at(x: int, y: int, seed: int, freq: float) -> float:
-	var fx := float(x) * freq
-	var fy := float(y) * freq
-	var x0 := int(floor(fx))
-	var y0 := int(floor(fy))
-	var tx := fx - float(x0)
-	var ty := fy - float(y0)
-	var sx := tx * tx * (3.0 - 2.0 * tx)
-	var sy := ty * ty * (3.0 - 2.0 * ty)
-	var v00 := _hash(x0, y0, seed)
-	var v10 := _hash(x0 + 1, y0, seed)
-	var v01 := _hash(x0, y0 + 1, seed)
-	var v11 := _hash(x0 + 1, y0 + 1, seed)
-	return lerpf(lerpf(v00, v10, sx), lerpf(v01, v11, sx), sy)
-
-func _carve_water(grid: Array, seed: int) -> void:
-	# Six basins spread across the map. Each one stays inside its own radius,
-	# so the water cannot collapse into a single coast.
-	var span := Catalog.SIZE
-	var anchors: Array[Vector2i] = [
-		Vector2i(int(span * 0.20), int(span * 0.18)),
-		Vector2i(int(span * 0.50), int(span * 0.14)),
-		Vector2i(int(span * 0.80), int(span * 0.20)),
-		Vector2i(int(span * 0.16), int(span * 0.50)),
-		Vector2i(int(span * 0.84), int(span * 0.50)),
-		Vector2i(int(span * 0.20), int(span * 0.80)),
-		Vector2i(int(span * 0.50), int(span * 0.86)),
-		Vector2i(int(span * 0.80), int(span * 0.78)),
-	]
-	var total := Catalog.SIZE * Catalog.SIZE
-	var sea_cap := int(float(total) * 0.45)
-	var sea_count := 0
-	for index in range(anchors.size()):
-		var jitter_x := int(_hash(index, 3, seed) * 13.0) - 6
-		var jitter_y := int(_hash(index, 8, seed) * 13.0) - 6
-		var origin := anchors[index] + Vector2i(jitter_x, jitter_y)
-		origin.x = clampi(origin.x, 6, Catalog.SIZE - 7)
-		origin.y = clampi(origin.y, 6, Catalog.SIZE - 7)
-		var sea := index % 2 == 0
-		var radius := int(round((11 if sea else 6) * float(Catalog.SIZE) / 97.0))
-		var kind := "sea" if sea else "lake"
-		var painted := _grow_basin(grid, origin, radius, kind, seed + 40 + index, sea_cap - sea_count if sea else 99999)
-		if sea:
-			sea_count += painted
-	_trim_clustered_water(grid, sea_cap)
-
-func _grow_basin(grid: Array, origin: Vector2i, radius: int, kind: String, noise_seed: int, room: int) -> int:
-	var painted := 0
-	var seen := {origin: true}
-	var stack: Array[Vector2i] = [origin]
-	var limit := radius * radius
-	while not stack.is_empty() and painted < room:
-		var cell: Vector2i = stack.pop_back()
-		var dx := cell.x - origin.x
-		var dy := cell.y - origin.y
-		if dx * dx + dy * dy > limit:
-			continue
-		if _open_for_water(cell.x, cell.y) and str(grid[cell.y][cell.x]) == "grass":
-			var edge := float(dx * dx + dy * dy) / float(limit)
-			if cell == origin or _noise_at(cell.x, cell.y, noise_seed, 0.17) > 0.22 + edge * 0.35:
-				grid[cell.y][cell.x] = kind
-				heights[cell.y][cell.x] = 0
-				painted += 1
-		for nxt in _orthogonal(cell.x, cell.y):
-			if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
-				continue
-			if seen.has(nxt):
-				continue
-			var ndx := nxt.x - origin.x
-			var ndy := nxt.y - origin.y
-			if ndx * ndx + ndy * ndy > limit:
-				continue
-			seen[nxt] = true
-			stack.append(nxt)
-	return painted
-
-func _open_for_water(x: int, y: int) -> bool:
-	if Catalog.in_hell(x, y) or _near_corner(x, y, 6):
-		return false
-	return true
-
-func _trim_clustered_water(grid: Array, sea_cap: int) -> void:
-	var seen := {}
-	var bodies: Array = []
-	for y in range(Catalog.SIZE):
-		for x in range(Catalog.SIZE):
-			var kind := str(grid[y][x])
-			if kind != "sea" and kind != "lake":
-				continue
-			var start := Vector2i(x, y)
-			if seen.has(start):
-				continue
-			var stack: Array[Vector2i] = [start]
-			var body: Array[Vector2i] = []
-			seen[start] = true
-			var sea_here := 0
-			while not stack.is_empty():
-				var cell: Vector2i = stack.pop_back()
-				body.append(cell)
-				if str(grid[cell.y][cell.x]) == "sea":
-					sea_here += 1
-				for nxt in _orthogonal(cell.x, cell.y):
-					if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE or seen.has(nxt):
-						continue
-					var next_kind := str(grid[nxt.y][nxt.x])
-					if next_kind != "sea" and next_kind != "lake":
-						continue
-					seen[nxt] = true
-					stack.append(nxt)
-			bodies.append({"cells": body, "sea": sea_here})
-	var sea_total := 0
-	for body in bodies:
-		sea_total += int(body["sea"])
-	var map_cap := int(float(Catalog.SIZE * Catalog.SIZE) * 0.16)
-	bodies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["cells"].size()) > int(b["cells"].size()))
-	for body in bodies:
-		var cells: Array = body["cells"]
-		if cells.size() <= map_cap and sea_total <= sea_cap:
-			continue
-		var centroid := Vector2.ZERO
-		for cell in cells:
-			centroid += Vector2(cell)
-		centroid /= float(cells.size())
-		cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-			return Vector2(a).distance_squared_to(centroid) > Vector2(b).distance_squared_to(centroid))
-		var index := 0
-		while index < cells.size():
-			var cell: Vector2i = cells[index]
-			var crowded := cells.size() - index > map_cap
-			var kind := str(grid[cell.y][cell.x])
-			if not crowded and sea_total <= sea_cap:
-				break
-			if not crowded and kind != "sea":
-				index += 1
-				continue
-			if kind == "sea":
-				sea_total -= 1
-			grid[cell.y][cell.x] = "grass"
-			heights[cell.y][cell.x] = 1
-			index += 1
-
-func _carve_creeks(grid: Array, seed: int) -> void:
-	var sources: Array[Vector2i] = []
-	for y in range(8, Catalog.SIZE - 8, 17):
-		for x in range(8, Catalog.SIZE - 8, 19):
-			if str(grid[y][x]) == "mountain":
-				sources.append(Vector2i(x, y))
-	var used := 0
-	for source in sources:
-		if used >= 5:
-			break
-		var x := source.x
-		var y := source.y
-		var drew := false
-		for _step in range(14):
-			var nxt := _lower_height(x, y)
-			if nxt.x < 0:
-				break
-			var ahead := str(grid[nxt.y][nxt.x])
-			if ahead in ["sea", "lake", "river"] or Catalog.in_hell(nxt.x, nxt.y) or _near_corner(nxt.x, nxt.y, 2):
-				break
-			if ahead == "grass":
-				grid[nxt.y][nxt.x] = "river"
-				drew = true
-			x = nxt.x
-			y = nxt.y
-		if drew:
-			used += 1
-	if used == 0 and seed != 0:
-		pass
-
-func _lower_height(x: int, y: int) -> Vector2i:
-	var best := Vector2i(-1, -1)
-	var best_h := int(heights[y][x])
-	for nxt in _orthogonal(x, y):
-		if nxt.x < 0 or nxt.y < 0 or nxt.x >= Catalog.SIZE or nxt.y >= Catalog.SIZE:
-			continue
-		var level := int(heights[nxt.y][nxt.x])
-		if level < best_h:
-			best_h = level
-			best = nxt
-	return best
 
 func _near_corner(x: int, y: int, radius: int) -> bool:
 	for corner in Catalog.CORNERS:
 		if maxi(absi(x - corner.x), absi(y - corner.y)) <= radius:
 			return true
 	return false
-
-func _hash(ix: int, iy: int, seed: int) -> float:
-	var n := (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
-	n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
-	return float(n & 0xFFFFFF) / float(0xFFFFFF)
-
 
 func _grant_opening(seat: int) -> void:
 	_grant_near(seat, "house")
