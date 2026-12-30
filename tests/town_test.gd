@@ -23,6 +23,7 @@ func _initialize() -> void:
 	arrow_towers()
 	district()
 	invasion()
+	blocked_valley()
 	print("TOWN_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)
 
@@ -105,22 +106,41 @@ func invasion() -> void:
 	g.tick=g.next_wave_tick
 	g._spawn_survival_wave()
 	var files:={}
-	var front:=Army.flank(3,1,0,0)
+	var outward := (C.CORNERS[0] - Vector2i.ONE*C.CENTER).sign()
+	var across := Vector2i(outward.y,-outward.x)
 	for a in g.actors:
 		if a.owner>=0 or a.lane!=0: continue
-		files[a.x if front.y!=0 else a.y]=true
+		files[a.x*across.x + a.y*across.y]=true
 		expect(a.raid_path.size()>9 and a.pace>0 and a.column==0,"Live marching column")
 		for cell in a.raid_path:
 			if g.terrain[cell.y][cell.x] in ["mountain","sea","lake"]: failed+=1; push_error("Invalid march")
-	expect(files.size()==5 and g.remaining_invaders()==28,"Five different files at each keep")
+	expect(files.size()==5 and g.remaining_invaders()==28,"Five files leave the central gate")
 	var loaded:=Sim.new()
 	loaded.restore(g.snapshot())
 	expect(loaded.actors.back().raid_path==g.actors.back().raid_path,"Formation survives save and load")
+	g.campaign.events.push_front("rift")
+	expect(g.Strategy.event_order(g,"rift",1) == "", "Accept a reinforcement event")
+	var extras: Array = g.actors.filter(func(a):return a.owner<0 and a.origin_wave==0)
+	expect(extras.size()==3 and extras.all(func(a):return C.in_hell(a.x,a.y) and a.raid_path.size()>80), "Rift reinforcements also depart from Hell Gate")
+	var occupied := {}
+	for a in g.actors:
+		if a.owner<0: occupied[Vector2i(a.x,a.y)] = true
+	expect(occupied.size()==31,"Even simultaneous reinforcements have distinct muster points")
 	g._direct_army(0)
 	for a in g.actors:
 		if a.owner<0 and a.column!=0:
 			expect(a.lane==0 and a.has("return_path") and not a.has("raid_path")," redirected troops use the new destination")
 
+
+func blocked_valley() -> void:
+	var g=fresh()
+	var center := Vector2i.ONE*C.CENTER
+	for y in range(C.SIZE):
+		g.terrain[y][45] = "sea"
+	g._prepare_tactical_grids()
+	var path: Array = g.field_grid.get_id_path(center,C.CORNERS[0])
+	expect(path.any(func(p):return p.x==45 and g.terrain[p.y][45]=="bridge"),"Isolated towns are reachable over a real bridge")
+	expect(path.all(func(p):return g.terrain[p.y][p.x] not in ["sea","lake","mountain"]),"No marching through solid terrain")
 
 func arrow_towers() -> void:
 	var g=fresh()

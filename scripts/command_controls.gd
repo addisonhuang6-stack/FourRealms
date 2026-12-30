@@ -148,7 +148,7 @@ func bookmark(slot: int, assign: bool) -> void:
 		var b: Dictionary=host.entity(host.selected_id)
 		var id: int=b.id if b.get("kind")=="structure" and b.owner==0 else -1
 		bookmarks[slot]={"id":id,"pos":host.camera.position,"zoom":host.camera.zoom}
-		message("F%d · %s saved"%[slot,Catalog.BUILDINGS[b.proto].name if id>=0 else "View"])
+		message("%s · %s saved"%["Shift + F1" if slot==1 else "F%d"%slot,Catalog.BUILDINGS[b.proto].name if id>=0 else "View"])
 		return
 	if not bookmarks.has(slot):
 		message("Ctrl + F%d saves this view or the selected building."%slot,true)
@@ -212,6 +212,11 @@ func mark(point: Vector2, text: String) -> void:
 	message(text+" · Space to jump")
 	queue_redraw()
 
+static func guide_key(event: InputEventKey) -> bool:
+	return event.keycode == KEY_F1 and not (event.ctrl_pressed or event.meta_pressed or event.shift_pressed or event.alt_pressed)
+
+const COMMAND_KEYS := [KEY_TAB,KEY_ENTER,KEY_KP_ENTER,KEY_HOME,KEY_END,KEY_SLASH]
+
 func key(event: InputEventKey) -> bool:
 	var k:=event.keycode
 	var ctrl:=event.ctrl_pressed or event.meta_pressed
@@ -223,6 +228,7 @@ func key(event: InputEventKey) -> bool:
 	if not PAGES.has(k): last_page=""
 	if k>=KEY_0 and k<=KEY_9:
 		group(k-KEY_0,ctrl,shift,twice)
+	elif k==KEY_F1 and not ctrl and not shift: return false
 	elif k>=KEY_F1 and k<=KEY_F4: bookmark(k-KEY_F1+1,ctrl)
 	elif k in [KEY_Q,KEY_E,KEY_R] and shift:
 		host.hud.activate([KEY_Q,KEY_E,KEY_R].find(k))
@@ -257,7 +263,7 @@ func key(event: InputEventKey) -> bool:
 	elif k==KEY_C and shift:
 		var item: Dictionary=host.entity(host.selected_id)
 		mark(Orders.center(item) if not item.is_empty() else Vector2(Catalog.CORNERS[0]),"For the realm!")
-	elif k in [KEY_TAB,KEY_ENTER,KEY_KP_ENTER,KEY_HOME,KEY_END,KEY_SLASH]:
+	elif k in COMMAND_KEYS:
 		host.hud.open_commands()
 	elif SIGNALS.has(k):
 		var cell: Vector2i=host.ground_cell(host.get_viewport().get_mouse_position())

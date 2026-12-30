@@ -29,6 +29,30 @@ func clear_wave(g) -> void:
 	g._cleanup()
 	g._spawns()
 
+# Check the entire route. A remote first waypoint can hide a teleport
+# even when the displayed spawn point is inside the central courtyard.
+func central_origin(game) -> bool:
+	var occupied := {}
+	var columns := {}
+	for a in game.actors:
+		if a.owner >= 0 or a.hp <= 0: continue
+		var cell := Vector2i(a.x,a.y)
+		if not Rules.in_hell(cell.x,cell.y) or occupied.has(cell): return false
+		occupied[cell] = true
+		columns[a.column] = true
+		var path: Array = a.raid_path
+		if path.size() < 80 or path.front() != cell: return false
+		var gate: Dictionary = game.gates[a.column]
+		var near_gate := false
+		var air := Rules.has_tag(a.proto,"air")
+		for step in path:
+			if cell.distance_squared_to(step) > 2: return false
+			if not air and game.field_grid.is_point_solid(step): return false
+			if Vector2i(gate.x,gate.y).distance_squared_to(step) <= 8: near_gate = true
+			cell = step
+		if not near_gate or cell.distance_squared_to(Rules.CORNERS[a.lane]) > 1: return false
+	return columns.size() == 4
+
 func test_rosters() -> void:
 	var game := Sim.new()
 	game.setup(3, SEATS, 0, true)
@@ -43,6 +67,7 @@ func test_rosters() -> void:
 		game.tick = game.next_wave_tick
 		game._spawns()
 		expect(game.remaining_invaders() - before == report["count"], "Traitor roster matches wave %d" % number)
+		expect(central_origin(game), "All four columns march from Hell Gate in wave %d" % number)
 		if Rules.DEBUTS.has(number):
 			var unit: String = Rules.DEBUTS[number]
 			expect(not seen.has(unit) and game._count_actors(-1, unit) > 0 and report["debut"] == unit, "First appearance of " + unit)
@@ -175,7 +200,7 @@ func test_command() -> void:
 	expect(Vector2(walker.x, walker.y) == from and walker.has("return_path"), "Retargeting never teleports troops")
 	game.advance_movement(0.1)
 	var moved := from.distance_to(Vector2(walker.x, walker.y))
-	expect(moved > 0 and moved < 0.3 and game.sees(int(walker.x), int(walker.y)), "Invaders march and provide vision")
+	expect(moved > 0 and moved <= 0.1 * Sim.Army.MARCH_SPEED * 1.4 + 0.001 and game.sees(int(walker.x), int(walker.y)), "Invaders march and provide vision")
 	var copy := Sim.new()
 	copy.restore(game.snapshot())
 	expect(copy.army_target == 2 and copy.actors.back().get("return_path") == walker.return_path, "Army orders and return paths survive a save")
@@ -183,6 +208,9 @@ func test_command() -> void:
 		clear_wave(copy)
 		copy.tick = copy.next_wave_tick
 		copy._spawns()
+		expect(central_origin(copy), "Retargeted columns still depart from the center in wave %d" % number)
+	copy.campaign.events.push_front("rift")
+	expect(copy.Strategy.event_order(copy,"rift",1)=="" and central_origin(copy), "Rift troops form at the center alongside wave 25")
 	expect(copy.actors.all(func(a): return a.owner >= 0 or a.lane == 2), "All invaders, reinforcements and boss share a target")
 	expect(copy.order(0, "traitor", {"action":"command", "lane":1}) == "", "Can issue a second order during the finale")
 	copy._keep(2)["hp"] = 1200

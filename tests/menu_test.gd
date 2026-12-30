@@ -38,9 +38,13 @@ func press(txt):
 		expect(false,"Missing button "+txt)
 		return
 	await click(b.get_global_rect().get_center())
-func key(code: Key) -> void:
+func key(code: Key, ctrl := false, shift := false, meta := false, repeat := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
+	event.ctrl_pressed = ctrl
+	event.meta_pressed = meta
+	event.shift_pressed = shift
+	event.echo = repeat
 	event.pressed = true
 	root.push_input(event,true)
 	event.pressed = false
@@ -55,6 +59,83 @@ func pick_gate():
 	expect(m.selected_id == gate.id and h.demolition.is_visible_in_tree(),"Click selects gate and exposes dismantling")
 	return gate
 
+func check_guide_layout():
+	var guide = h.command_panel
+	var has_all := true
+	for i in range(guide.SECTIONS.size()):
+		var name: String = guide.SECTIONS[i][int(guide.english)]
+		var title := "%02d     %s" % [i+1,name]
+		var found := false
+		for label in guide.find_children("*","Label",true,false):
+			if label.text==title and label.is_visible_in_tree():
+				found = label.get_parent().get_child_count()==guide.SECTIONS[i][2].size()+1
+				break
+		has_all = has_all and found
+	expect(has_all and root.get_visible_rect().encloses(guide.plate.get_global_rect()),"Complete shortcut list fits in one view")
+
+func title_guide():
+	var guide = h.command_panel
+	var prev = get_button(h,"New Game")
+	prev.grab_focus()
+	key(KEY_F1)
+	await settle()
+	expect(guide.visible and not guide.from_field and not guide.english and m.paused,"F1 over the title")
+	check_guide_layout()
+	await press("English")
+	expect(guide.english and guide.visible,"Switch language without closing")
+	check_guide_layout()
+	await press("繁體中文")
+	key(KEY_ESCAPE)
+	expect(not guide.visible and h.overlay.visible and h.modal_scrim.visible and h.page=="title" and prev.has_focus(),"Esc returns to the same menu and restores focus")
+	await press("Field Atlas")
+	key(KEY_F1)
+	key(KEY_ESCAPE)
+	expect(not guide.visible and h.atlas.visible and h.modal_scrim.visible,"Escape closes only the top panel")
+	key(KEY_ESCAPE)
+	await settle()
+
+func field_guide():
+	var guide = h.command_panel
+	var pos = m.camera.position
+	key(KEY_F1,true)
+	expect(m.controls.bookmarks.has(1) and not guide.visible,"Ctrl+F1 still saves")
+	m.focus_cell(Vector2(96,96))
+	var tick = m.game.tick
+	var selection = m.selected_id
+	var center = m.camera.position
+	key(KEY_F1)
+	key(KEY_F1,false,false,false,true)
+	key(KEY_P)
+	key(KEY_H)
+	await settle()
+	expect(guide.visible and guide.from_field and m.paused and m.game.tick==tick and m.selected_id==selection and m.camera.position==center,"F1 pauses and swallows echo and gameplay keys")
+	check_guide_layout()
+	key(KEY_F1)
+	expect(not guide.visible and not m.paused and not h.modal_scrim.visible,"F1 resumes an active game")
+	key(KEY_F1,false,true)
+	expect(m.camera.position==pos and not guide.visible,"Shift+F1 recalls the first camera bookmark")
+	key(KEY_F2,false,false,true)
+	m.focus_cell(Vector2(96,96))
+	key(KEY_F2)
+	expect(m.camera.position==pos and not guide.visible,"Command+F2 and F2 keep working")
+	key(KEY_C)
+	key(KEY_F1)
+	key(KEY_ESCAPE)
+	expect(h.council.visible and h.modal_scrim.visible and m.paused,"Council keeps its own pause")
+	key(KEY_C)
+	expect(not h.council.visible and not m.paused,"Closing council restores the field")
+	m.paused=true
+	m.arm_build("wall")
+	m.wall_start=Vector2i(12,7)
+	key(KEY_F1)
+	key(KEY_ESCAPE)
+	expect(m.paused and not guide.visible and m.wall_start.x<0 and m.armed_build=="wall","F1 cancels a pending drag and preserves manual pause and placement")
+	m.cancel_build()
+	key(KEY_TAB)
+	expect(guide.visible,"Tab still opens the field commands")
+	key(KEY_F1)
+	expect(not guide.visible and m.paused,"F1 can close the field commands too")
+
 func run():
 	root.size=Vector2i(1600,900)
 	m=load("res://scenes/main.tscn").instantiate()
@@ -62,6 +143,7 @@ func run():
 	h=m.hud
 	await settle(6)
 	expect(h.backdrop.visible and h.page=="title" and m.paused,"Title screen stops battle")
+	await title_guide()
 	await press("How to Play")
 	expect(h.page=="help" and h.backdrop.visible,"How to play")
 	key(KEY_ESCAPE)
@@ -70,7 +152,7 @@ func run():
 	await press("New Game")
 	await press("Start Defense")
 	expect(not m.paused and m.speed==1.5 and not h.backdrop.visible and h.prompt.visible,"Default speed and first order")
-	m.paused=true
+	await field_guide()
 	var gate=await pick_gate()
 	# A HUD timer tick used to hide the parent, losing the release event.
 	await click(h.demolition.get_global_rect().get_center(),true)

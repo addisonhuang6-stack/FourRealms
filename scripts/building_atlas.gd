@@ -103,7 +103,7 @@ func close() -> void:
 	hud.overlay.show()
 
 func _input(event: InputEvent) -> void:
-	if not visible or not event is InputEventKey or not event.pressed: return
+	if not visible or hud.command_panel.visible or not event is InputEventKey or not event.pressed: return
 	match event.keycode:
 		KEY_ESCAPE: close()
 		KEY_LEFT: choose_group(posmod(section - 1, tabs.get_child_count()))

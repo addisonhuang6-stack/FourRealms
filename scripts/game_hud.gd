@@ -8,7 +8,7 @@ var resource_icons:Array[Control]=[]
 var preview_country:=""
 var surfaces: Array[PanelContainer]=[]
 var chip_plates:Array[PanelContainer]=[]
-var command_panel := PanelContainer.new()
+var command_panel := preload("res://scripts/shortcut_guide.gd").new()
 const FrontMenu = preload("res://scripts/front_menu.gd")
 var backdrop := TextureRect.new()
 var page := ""
@@ -156,14 +156,7 @@ func _ready() -> void:
 	cost_hint.hide()
 	add_child(cost_hint)
 	add_child(command_panel)
-	command_panel.hide()
-	command_panel.z_index=12
-	command_panel.set_anchors_preset(Control.PRESET_CENTER)
-	command_panel.offset_left=-539
-	command_panel.offset_top=-311
-	command_panel.offset_right=539
-	command_panel.offset_bottom=311
-	command_panel.add_theme_stylebox_override("panel",style(Color("141d25"),22))
+	command_panel.setup(self)
 	council.setup(self)
 	apply_country("frank")
 	show_title()
@@ -180,7 +173,7 @@ func apply_country(country:String)->void:
 	for icon in resource_icons:icon.queue_redraw()
 	for p in chip_plates:
 		p.add_theme_stylebox_override("panel", resource_plate(int(p.get_meta("kind"))))
-	for p in [command_panel,council,atlas]:
+	for p in [command_panel.plate,council,atlas]:
 		if p==null: continue
 		p.set_meta("crest",true)
 		p.add_theme_stylebox_override("panel",skin.plate(26 if p==atlas else 22))
@@ -727,7 +720,7 @@ func build_bottom() -> void:
 	log_column.move_child(actions,0)
 	event_log_toggle.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(event_log_toggle)
-	var guide:=button("Commands   Tab",open_commands)
+	var guide:=button("Shortcuts   F1",open_commands)
 	guide.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(guide)
 	add_child(group_strip)
@@ -1686,7 +1679,11 @@ func _pause_menu() -> void:
 	load_button.disabled=not FileAccess.file_exists("user://quick_save.dat")
 	overlay_box.add_child(load_button)
 	overlay_box.add_child(button("Restart Match",_confirm_leave.bind(true)))
-	overlay_box.add_child(button("Field Atlas",show_atlas))
+	var guides := HBoxContainer.new()
+	overlay_box.add_child(guides)
+	for entry in [button("Field Atlas",show_atlas),button("Shortcuts    F1",open_commands)]:
+		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		guides.add_child(entry)
 	overlay_box.add_child(button("Main Menu",_confirm_leave.bind(false)))
 	var goal := "Hold the keep and clear all 25 waves within 20 minutes." if host.game.survival else "Break a gate with silver siege, keep three kingdoms in the inner court, drop the shield, then destroy the Hell keep."
 	if host.game.survival and host.game.traitor == 0:
@@ -1717,69 +1714,25 @@ func show_result() -> void:
 	overlay_box.add_child(button("View the Field",func():overlay.visible=false))
 
 func close_commands() -> void:
+	if not command_panel.visible: return
 	command_panel.hide()
-	modal_scrim.hide()
-	host.paused=command_paused
-	refresh()
+	modal_scrim.visible = not command_panel.from_field
+	host.paused = command_paused
+	var previous := command_panel.previous_focus
+	if is_instance_valid(previous) and previous.is_visible_in_tree(): previous.grab_focus()
+	command_panel.previous_focus = null
+	if command_panel.from_field: refresh()
 
 func open_commands() -> void:
-	if modal_scrim.visible: return
+	if command_panel.visible: return
 	cost_hint.hide()
-	command_paused=host.paused
-	host.paused=true
+	var field := not modal_scrim.visible
+	if field:
+		# Releasing the mouse over the guide must not finish a wall or a selection.
+		host.wall_start = Vector2i(-1,-1)
+		host.drag_start = Vector2.INF
+		if is_instance_valid(host.selection_box): host.selection_box.hide()
+	command_paused = host.paused
+	host.paused = true
 	modal_scrim.show()
-	command_panel.show()
-	_empty(command_panel)
-	var col:=VBoxContainer.new()
-	col.add_theme_constant_override("separation",14)
-	command_panel.add_child(col)
-	var heading:=HBoxContainer.new()
-	col.add_child(heading)
-	var title:=label("Field commands",26,GOLD)
-	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	heading.add_child(title)
-	heading.add_child(label("PAUSED     ·     SINGLE PLAYER",13,MUTED))
-	heading.add_child(button("Return   Tab",close_commands))
-	var countries:=HBoxContainer.new()
-	col.add_child(countries)
-	for i in range(4):
-		var g=host.game
-		var keep:Dictionary=g._keep(i)
-		var state: String="Fallen" if g.fallen[i] else "%d%%"%int(keep.hp*100/keep.max_hp)
-		var b=button("%s    %s    %s"%[DIRECTIONS[i],host.Catalog.KINGDOM_NAME[g.kingdoms[i]],state],func(): close_commands();host.look_at_seat(i))
-		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		b.modulate=MiniMap.SEATS[i]
-		countries.add_child(b)
-	var columns:=HBoxContainer.new()
-	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	col.add_child(columns)
-	for section in [
-		["Town & economy",["Q / W","Town / fortifications"],["Q Q / W W","Cycle affordable plans"],["E / ⇧W / R","Troops / bows / cavalry"],["V / C","Tech tree / War Council"],["Shift Q / E / R","Strategy abilities"],["K / L","Repair / sell"],[", / .","Turn gate"],["I / Shift I","Worker / all workers"],["A","Auto work or allied aid"],["F5 / F9","Save / load"]],
-		["Orders",["Right-click","Move or attack"],["Ctrl + click","Focus fire / cover area"],["Alt + click","Move without fighting"],["Ctrl Shift + click","Attack-move"],["Ctrl Alt + click","Escort / guard area"],["Z then click","Queue route · Z ends"],["D / G","Deploy / alert guard"],["X / S","Scatter / stop"],["B / Shift C","Beacon / cheer"],["Esc","Cancel or pause menu"]],
-		["Groups & camera",["Ctrl + 0–9","Create group"],["Shift + 0–9","Add to group"],["0–9 / twice","Select / center"],["T / twice","Match in view / map"],["P / Y / U","Army / elite / wounded"],["M / N","Next / previous soldier"],["H / F / Space","Home / follow / alert"],["Ctrl + F1–F4","Save building or view"],["F1–F4","Go to bookmark"],["Shift L","Terrain contours"]]
-	]:
-		var plate:=PanelContainer.new()
-		plate.add_theme_stylebox_override("panel",style(Color("1e2b36"),13))
-		plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		columns.add_child(plate)
-		var table:=VBoxContainer.new()
-		table.add_theme_constant_override("separation",10)
-		plate.add_child(table)
-		table.add_child(label(section[0],18,GOLD))
-		table.add_child(HSeparator.new())
-		for i in range(1,section.size()):
-			var row:=HBoxContainer.new()
-			var keys:=label(section[i][0],14,TEAL)
-			keys.custom_minimum_size.x=119
-			row.add_child(keys)
-			row.add_child(label(section[i][1],14,INK))
-			table.add_child(row)
-	col.add_child(label("Arrow keys or middle drag to pan   ·   Wheel to zoom   ·   Backtick pauses   ·   F6–F8 / F10–F12 mark local signals",14,MUTED))
-	var aid:=button("Request allied volley    A" if host.game.survival else "Ask allies to march    A",func():
-		close_commands()
-		if host.game.survival: host.issue("volley",{},"Allied volley called.")
-		else: host.issue("rally",{},"Allies asked to march.")
-	)
-	aid.disabled=host.game.survival and (host.game.wave<host.Catalog.COMMAND_WAVE or host.game.traitor==0)
-	if aid.disabled: aid.text="Allied volleys unlock for defenders on wave 21"
-	col.add_child(aid)
+	command_panel.open(field)

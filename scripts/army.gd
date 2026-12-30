@@ -3,6 +3,10 @@ extends RefCounted
 ## is solid on this grid. A building on the route can be attacked and breached.
 const C = preload("res://scripts/catalog.gd")
 
+# March rapidly across the wilderness and slow down for the assault.
+const MARCH_SPEED := 8.5
+const FILES := [0,-1,1,-2,2]
+
 static func navigation(terrain: Array) -> AStarGrid2D:
 	var grid := AStarGrid2D.new()
 	grid.region = Rect2i(0,0,C.SIZE,C.SIZE)
@@ -16,6 +20,27 @@ static func navigation(terrain: Array) -> AStarGrid2D:
 			if terrain[y][x] in ["sea","lake","mountain"]: grid.set_point_solid(cell)
 			elif terrain[y][x]=="river": grid.set_point_weight_scale(cell,1.8)
 	return grid
+
+# Some generated maps have an enclosed valley or an island. Only connect
+# isolated towns, using the fewest obstructed tiles and no painted attack road.
+static func connect_towns(grid: AStarGrid2D, terrain: Array, heights: Array) -> void:
+	var center := Vector2i.ONE*C.CENTER
+	for home in C.CORNERS:
+		if not grid.get_id_path(center,home).is_empty(): continue
+		var survey := AStarGrid2D.new()
+		survey.region = grid.region
+		survey.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+		survey.update()
+		for y in range(C.SIZE):
+			for x in range(C.SIZE):
+				var p := Vector2i(x,y)
+				if grid.is_point_solid(p): survey.set_point_weight_scale(p,200.0)
+		for p in survey.get_id_path(center,home):
+			if not grid.is_point_solid(p): continue
+			var mountain: bool = terrain[p.y][p.x]=="mountain"
+			terrain[p.y][p.x]="pass" if mountain else "bridge"
+			heights[p.y][p.x]=1 if mountain else 0
+			grid.set_point_solid(p,false)
 
 static func flank(seed_value: int, wave: int, column: int, seat: int) -> Vector2i:
 	var inward := (Vector2i.ONE*C.CENTER-C.CORNERS[seat]).sign()
@@ -108,8 +133,24 @@ static func retarget(g, actor: Dictionary, target: int) -> void:
 	actor.erase("raid_path")
 	actor["pace"] = 2.2
 
+# Rank up inside the central fortress. Reinforcements arriving on the
+# same tick take another free tile in the courtyard, never one near a town.
+static func _muster(g, preferred: Vector2i, occupied: Dictionary) -> Vector2i:
+	if not occupied.has(preferred) and g._structure_at(preferred.x,preferred.y).is_empty():
+		return preferred
+	for radius in range(1,25):
+		for y in range(preferred.y-radius,preferred.y+radius+1):
+			for x in range(preferred.x-radius,preferred.x+radius+1):
+				if not C.in_hell(x,y) or occupied.has(Vector2i(x,y)): continue
+				if g._structure_at(x,y).is_empty(): return Vector2i(x,y)
+	return preferred
+
 static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 	if roster.is_empty(): return
+	var gate: Dictionary = g.gates[column]
+	var portal := Vector2i(gate.x,gate.y)
+	var outward := (portal-Vector2i.ONE*C.CENTER).sign()
+	var across := Vector2i(outward.y,-outward.x)
 	var home: Vector2i = C.CORNERS[seat]
 	var inward := (Vector2i.ONE*C.CENTER-home).sign()
 	var front := flank(g.seed_value,g.wave,column,seat)
@@ -117,45 +158,38 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = g.seed_value*3761 + 41*g.wave + column*91
 	var offset := rng.randi_range(-3,5)
-	var distance := 20 if rift else 21 + rng.randi_range(0,4)
-	var pace := 1.85
-	for proto in roster:
-		if C.has_tag(proto,"beast"): pace=1.6
-	# Adjacent columns at the same keep approach distinct parts of its wall.
 	if g.army_target>=0: offset = (-2 if column < 2 else 4) + rng.randi_range(-1,1)
 	var formation := []
+	var pace := 1.85
 	for proto in roster:
-		if C.has_tag(proto,"beast"): formation.push_front(proto)
-		else: formation.append(proto)
-	var width := mini(5,formation.size())
+		if C.has_tag(proto,"beast"):
+			formation.push_front(proto)
+			pace = 1.6
+		else:
+			formation.append(proto)
 	var occupied := {}
 	for a in g.actors:
 		if a.owner<0 and a.hp>0: occupied[Vector2i(a.x,a.y)]=true
-	var order := [0,-1,1,-2,2]
+	# All ranks in one file share the long leg. Each has its own approach to
+	# the gate and its own path array so breach detours remain independent.
+	var marches := {}
 	for i in range(formation.size()):
 		var proto: String = formation[i]
 		var air := C.has_tag(proto,"air")
-		var file: int = order[i%width]
-		var adjacent := offset+file
-		var aim := home+side*adjacent
-		var start := aim+front*(distance+2*(i/width))
-		var path: Array[Vector2i] = []
-		# Search back towards home if water, cliffs or an outer ward occupy the muster ground.
-		for depth in range(distance+2*(i/width),11,-1):
-			start = aim + front*depth
-			if occupied.has(start) or not g._structure_at(start.x,start.y).is_empty(): continue
-			if not air and g.field_grid.is_point_solid(start): continue
-			path = route(g,start,aim,air)
-			if not path.is_empty() and path.size() < depth*2: break
-			path.clear()
-		if path.is_empty():
-			# The guaranteed clear apron runs around each starting city.
-			for depth in range(17,9,-1):
-				start=aim+front*depth
-				if not occupied.has(start) and g._structure_at(start.x,start.y).is_empty(): break
-			path = route(g,start,aim,air)
-		var end := home+side*clampi(file,-1,1)
-		path.append_array(g._line(aim.x,aim.y,end.x,end.y))
+		var file: int = FILES[i%FILES.size()]
+		var exit := portal+across*file
+		var start := _muster(g,exit-outward*(2+i/FILES.size()),occupied)
+		var key := Vector2i(file,int(air))
+		if not marches.has(key):
+			var turn := home+front*16+side*(offset+file)
+			var dest := home+side*clampi(file,-1,1)
+			var march := route(g,exit,turn,air)
+			var final_leg: Array = g._line(turn.x,turn.y,dest.x,dest.y)
+			march.append_array(final_leg.slice(1))
+			marches[key]=march
+		var path: Array[Vector2i] = g._line(start.x,start.y,exit.x,exit.y)
+		path.pop_back()
+		path.append_array(marches[key])
 		occupied[start]=true
 		g._spawn_actor(-1,proto,start.x+.5,start.y+.5,seat)
 		var actor: Dictionary = g.actors.back()
@@ -164,4 +198,3 @@ static func deploy(g,seat: int,roster: Array,column: int,rift := false) -> void:
 		actor["raid_path"] = path
 		actor["pace"] = pace
 		actor.waypoint = 1
-

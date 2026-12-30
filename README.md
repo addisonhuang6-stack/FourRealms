@@ -94,6 +94,8 @@ The 2D battlefield, buildings, troops and scenery use a 30° elevation and 45° 
 
 The opening lasts 30 game seconds. Wave 1 sends seven enemies toward each kingdom. From then on, the countdown starts once the required share of the current wave is dead. The default is 90%. The traitor can set any whole percentage from 80 to 100. For example, with 28 enemies and an 80% threshold, the timer starts on the 23rd defeat. The remaining five can still fight. Earlier survivors and extra rift troops do not affect the new wave’s quota.
 
+**Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. They march quickly in open country and slow down for the assault. Ground troops navigate around mountains, seas and lakes. A narrow pass or bridge connects an otherwise isolated town. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
+
 The right panel tracks clearance and switches to a countdown when the threshold is met. The 20-minute deadline stays in effect. Wave 25 requires clearing every surviving invader.
 
 | Upcoming strength | Threat points across four formations | Countdown after clearance |
@@ -151,6 +153,8 @@ The field uses Godot 2D nodes and flat isometric art. Armies have eight-directio
 
 ## Controls
 
+Press **F1** in a match or menu for the complete [keyboard and mouse guide](SHORTCUTS.md). Switch between Traditional Chinese and English in the top right. **F1** or **Esc** closes the guide and restores the previous pause state. On Mac, Command also works for Ctrl orders and Option for Alt. Try **fn + F1** if the key controls screen brightness.
+
 Press **Tab** to pause and see the field commands and four keeps. Press it again to return to your previous speed and pause state. On Mac, Command also works for Ctrl bindings.
 
 | Keys | Action |
@@ -171,13 +175,14 @@ Press **Tab** to pause and see the field commands and four keeps. Press it again
 | A | Resume auto work for selected workers. Otherwise request allied support, available to defenders from wave 21. |
 | Arrows / middle drag / wheel | Pan or zoom. Click the minimap to travel. |
 | H / F / Space / J | Home, toggle follow, go to the latest alert, cycle final invaders. |
-| Ctrl + F1–F4 / F1–F4 | Save a selected building or the current camera view, then recall it. |
+| Ctrl + F1–F4 | Save a selected building or the current camera view. Recall the first bookmark with Shift + F1 and the remaining three with F2, F3 and F4. |
 | B / Shift + C | Place a local beacon or show a cheer. F6–F8 and F10–F12 mark local signals for 12 seconds. |
-| Tab / Enter / Home / End | Open the single-player command panel. Click a kingdom to inspect it. |
+| Tab / Enter / Home / End / slash | Open the single-player command panel. Click a kingdom to inspect it. |
 | Shift + L / comma / period | Show terrain contours or rotate a selected gate left or right. |
-| Backtick / Esc | Pause or resume. Esc cancels tools, placement or selection, closes an open drawer, then opens the pause menu. |
+| Backtick or Pause / Esc | Pause or resume. Esc cancels tools, placement or selection, closes an open drawer, then opens the pause menu. |
 | F5 / F9 | Quick save or load. Saves include groups, bookmarks, queued orders and production remainders. |
 | O | Navy page in legacy siege games. |
+| Atlas arrows | Left and right change tabs. Up and down browse buildings. |
 
 [RULES.txt](RULES.txt) keeps the earlier traitor-siege rules. Legacy siege saves retain their own rules. New saves preserve wave progress, the clearance threshold, a running countdown, forged reports, army orders, volley cooldowns and technology. For saves made before wave tracking, living invaders form the first clearance group on load. Earlier saves also gain the appropriate wall upgrades.
 

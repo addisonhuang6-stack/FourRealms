@@ -158,7 +158,7 @@ func _advance_match(seconds: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# Capture gameplay keys before focused HUD buttons can consume Space, Tab or arrows.
-	if event is InputEventKey and hud!=null and (not hud.modal_scrim.visible or hud.command_panel.visible):
+	if event is InputEventKey and hud!=null and (not hud.modal_scrim.visible or hud.command_panel.visible or controls.guide_key(event)):
 		if event.pressed and not event.echo: _unhandled_input(event)
 		get_viewport().set_input_as_handled()
 		return
@@ -189,11 +189,18 @@ func next_invader() -> void:
 	hud.notify("Final pursuit · %s · J for next · H for home" % Catalog.UNITS[target.proto].name)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if hud == null or (hud.atlas != null and hud.atlas.visible): return
+	if hud == null: return
+	if event is InputEventKey and event.pressed and not event.echo and controls.guide_key(event):
+		if hud.command_panel.visible:
+			hud.close_commands()
+		else:
+			hud.open_commands()
+		return
 	if hud.command_panel.visible:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE,KEY_TAB,KEY_ENTER,KEY_KP_ENTER,KEY_HOME,KEY_END,KEY_SLASH]:
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_ESCAPE or event.keycode in controls.COMMAND_KEYS):
 			hud.close_commands()
 		return
+	if hud.atlas != null and hud.atlas.visible: return
 	if hud.council.visible:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_C,KEY_ESCAPE]: hud.council.close()
 		return

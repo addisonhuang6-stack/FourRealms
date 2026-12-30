@@ -1059,6 +1059,9 @@ func _tactical_profile(proto: String) -> String:
 	return "militia"
 
 func _prepare_tactical_grids() -> void:
+	if survival:
+		field_grid = Army.navigation(terrain)
+		Army.connect_towns(field_grid,terrain,heights)
 	tactical_grids.clear()
 	tactical_obstacles.clear()
 	for profile in ["hell-bird", "ship", "sapper", "rider", "militia"]:
@@ -1072,10 +1075,6 @@ func _prepare_tactical_grids() -> void:
 					if Catalog.move_factor(_terrain_at(x, y), profile) <= 0.0:
 						grid.set_point_solid(Vector2i(x, y))
 		tactical_grids[profile] = grid
-
-	if survival:
-		# The marching grid only knows natural obstacles. Fortifications remain attackable.
-		field_grid = Army.navigation(terrain)
 
 func _update_tactical_obstacles() -> void:
 	var occupied := {}
@@ -1374,8 +1373,10 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 		speed *= 1.5
 		if survival and actor.owner<0 and Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[actor.lane]))>18*18:
 			speed=maxf(speed,1.5)
-	if actor.has("pace") and Vector2(actor.x,actor.y).distance_squared_to(Vector2(Catalog.CORNERS[actor.lane])) > 14*14:
-		speed = actor.pace
+	if actor.has("pace"):
+		var gap := Vector2(actor.x,actor.y).distance_to(Vector2(Catalog.CORNERS[actor.lane]))
+		if gap > 14.0:
+			speed = lerpf(actor.pace,Army.MARCH_SPEED,smoothstep(16.0,30.0,gap))
 	if survival and int(actor.owner) < 0 and wave == Catalog.WAVE_COUNT and not actor.has("pace"):
 		var distance := Vector2(actor.x,actor.y).distance_to(Vector2(Catalog.CORNERS[actor.lane]))
 		if distance > 18.0:

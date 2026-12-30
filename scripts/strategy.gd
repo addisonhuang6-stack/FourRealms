@@ -50,7 +50,7 @@ const RANKS := [
 const EVENTS := {
 	"refugees":["At the gates", "Farmers offer labor in exchange for food, or a gift of grain.", "Admit · 20 food for a worker", "Take 25 food"],
 	"convoy":["Silver convoy", "A caravan needs an escort. Hire guards to secure the cargo or sell the carts.", "Pay 25 gold for 18 silver", "Sell for 15 gold"],
-	"rift":["The outer rift", "A breach opens outside your walls. Seal it or let the raiders through for a reward.", "Seal for 20 gold", "Fight 3 raiders · gain 45 gold"],
+	"rift":["The central rift", "A rift opens at Hell Gate. Seal it or face a raiding party from the central fortress for a reward.", "Seal for 20 gold", "Fight 3 raiders · gain 45 gold"],
 	"relief":["A plea for help", "The weakest rival asks for supplies. A standing ally can defend a flank or be the traitor.", "Send 25 food to reinforce their city", "Keep 20 gold"],
 }
 const EVENT_WAVES := [3,8,13,18]
@@ -203,7 +203,7 @@ static func event_order(g, id:String, option:int) -> String:
 				if g.gold[0] < 20: return "Need 20 gold."
 				g.gold[0] -= 20
 			else:
-				g.Army.deploy(g,0,["hell-ember","hell-ember","hell-ram"],0,true)
+				g.Army.deploy(g,maxi(g.army_target,0),["hell-ember","hell-ember","hell-ram"],0,true)
 				g.gold[0] += 45
 		"relief":
 			if first:
