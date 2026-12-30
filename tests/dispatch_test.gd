@@ -13,6 +13,7 @@ func expect(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	test_rosters()
+	test_march()
 	test_reports()
 	test_thresholds()
 	test_vision()
@@ -74,6 +75,48 @@ func test_rosters() -> void:
 		for actor in game.actors: seen[actor["proto"]] = true
 	expect(game.wave_report(1).is_empty() and game._count_actors(-1, "hell-tidelord") == 1, "Single boss, no wave 26 dispatch")
 	expect(game.order(0, "traitor", {"action":"report", "size":1}) != "", "Cannot send a false report after the finale")
+
+# Trace the live simulation, including the transition between waves. A
+# second column may only join the fight after walking from the center.
+func test_march() -> void:
+	var game := Sim.new()
+	game.setup(3,SEATS,2,true)
+	game.human.fill(false)
+	game.tick = Rules.OPENING_DELAY-1
+	var positions := {}
+	var attacks := {}
+	var launches := {}
+	var continuous := true
+	var origins := true
+	var tagged := true
+	for frame in range(100*Rules.COMBAT_HZ):
+		if frame%Rules.COMBAT_HZ == 0: game.step(Rules.SLICE)
+		else: game.advance_slice()
+		if not launches.has(game.wave): launches[game.wave] = frame
+		for a in game.actors:
+			if a.owner >= 0: continue
+			var point := Vector2(a.x,a.y)
+			if positions.has(a.id):
+				# Ember march speed with the maximum terrain multiplier.
+				var limit := game.Army.MARCH_SPEED * Rules.move_factor("road",a.proto) * Rules.SLICE
+				if point.distance_to(positions[a.id]) > limit + .001: continuous = false
+			elif not Rules.in_hell(int(a.x),int(a.y)):
+				origins = false
+			positions[a.id] = point
+		for hit in game.combat_events:
+			if not hit.has("alarm") or hit.get("owner",0)>=0: continue
+			if not hit.has("origin_wave"):
+				tagged = false
+				continue
+			if not attacks.has(hit.origin_wave): attacks[hit.origin_wave] = frame
+		if attacks.has(2): break
+	expect(origins and continuous,"Both waves start in Hell and obey the movement budget on every slice")
+	expect(tagged and attacks.has(1) and attacks.has(2),"Damage retains the attacking unit's wave")
+	for number in [1,2]:
+		expect(attacks.get(number,-1) - launches.get(number,0) > 8*Rules.COMBAT_HZ,"Wave %d traverses the map before attacking home" % number)
+	var copy := Sim.new()
+	copy.restore(game.snapshot())
+	expect(copy.active_dispatch.get("departed")==game.active_dispatch.get("departed",-1),"Loading preserves the real departure tick")
 
 func test_reports() -> void:
 	var game := Sim.new()

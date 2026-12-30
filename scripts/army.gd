@@ -65,12 +65,13 @@ static func seek_breach(g, actor: Dictionary) -> void:
 	var key := "raid_path" if actor.has("raid_path") else "return_path"
 	var path: Array = actor[key]
 	var index: int = actor.waypoint
-	if index + 1 >= path.size(): return
+	if index >= path.size(): return
 	var ahead: Vector2i = path[index]
-	var obstacle: Dictionary = g._structure_at(ahead.x,ahead.y)
+	var obstacle: Dictionary = g._fort_between(Vector2(actor.x,actor.y),Vector2(ahead)+Vector2.ONE*.5)
 	if obstacle.get("proto") not in g.Strategy.PARAPETS: return
 	var start := Vector2i(actor.x,actor.y)
-	var join := index + 1
+	# When only a diagonal flank is blocked, rejoin at the free waypoint.
+	var join := index
 	while join < mini(index + 5, path.size()):
 		var cell: Vector2i = path[join]
 		if g._structure_at(cell.x,cell.y).get("proto") not in g.Strategy.PARAPETS: break

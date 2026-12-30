@@ -6,6 +6,43 @@ func expect(ok: bool,message: String) -> void:
 	if not ok: failed+=1;push_error("UI_FAIL: "+message)
 func _initialize() -> void:
 	call_deferred("run")
+func contact(main) -> void:
+	main.new_match(3, "frank", false)
+	var h = main.hud
+	var g = main.game
+	h.refresh()
+	expect(h.wave_label.text=="Departs in 30s" and not h.dispatch.visible,"The opening clock times departure, with no early report")
+	g.tick=g.next_wave_tick
+	g._spawns()
+	h.refresh()
+	expect("LEFT HELL GATE" in h.dispatch_title.text and "Departed" in h.wave_label.text,"Distinguish dispatch from arrival")
+	g.tick+=4
+	h.refresh()
+	expect("4s ago" in h.wave_label.text and "sight" not in h.wave_label.tooltip_text,"No unseen army is reported as a sighting")
+	g._spawn_actor(-1,"hell-bird",12.5,12.5,0)
+	var bird: Dictionary=g.actors.back()
+	bird.origin_wave=1
+	g.wave=2
+	g.active_dispatch={"number":2,"departed":g.tick}
+	h.announced_wave=2
+	h.dispatch.hide()
+	h.refresh()
+	expect(h.wave_label.text=="W01 in sight" and not h.dispatch.visible,"A visible survivor is not mislabeled as the next wave")
+	h.refresh_fighter(bird)
+	expect("Wave 01" in h.selection_label.text and "Flying" in h.selection_label.text,"Inspect a survivor's wave and flight")
+	g._spawn_actor(-1,"hell-ember",12.5,13.5,0)
+	g.actors.back().origin_wave=2
+	h.refresh()
+	expect(h.wave_label.text=="W01 + W02","Overlapping attacks retain distinct origins")
+	g.combat_events=[{"alarm":Vector2(12.5,12.5),"weapon":"hell-bird","origin_wave":1}]
+	main.controls.after_tick()
+	expect("Wave 01 air attack" in h.prompt.text,"An air raid is identified even when another wave has departed")
+	g.active_dispatch.erase("departed")
+	g.actors.back().hp=0
+	bird.hp=0
+	h.refresh()
+	expect("ago" not in h.wave_label.text,"Old saves without a dispatch time never display a made-up timer")
+
 func run() -> void:
 	var main=load("res://scenes/main.tscn").instantiate();root.add_child(main)
 	await process_frame
@@ -20,6 +57,7 @@ func run() -> void:
 	main.hud.details_button.pressed.emit()
 	expect(main.hud.worker_button.is_visible_in_tree(),"More exposes town commands")
 	main.hud.close_drawer()
+	contact(main)
 	main.new_match(3, "frank", false)
 	main.hud.refresh()
 	var event := InputEventKey.new()

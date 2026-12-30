@@ -58,6 +58,93 @@ func breach() -> void:
 	g.advance_slice()
 	check(g._acquire(third).get("id") == rebuilt.id, "New walls close old gaps")
 
+func diagonal() -> void:
+	# A continuous diagonal rampart. The two tiles at the crossing touch
+	# at a corner, but neither is a waypoint of the original raid.
+	for key in ["raid_path","return_path"]:
+		var g = fresh()
+		for x in range(14,28):
+			g._add_structure(0,"gate" if x==20 else "wall",x,41-x,650,"europe",0)
+		g._spawn_actor(-1,"hell-ember",21.5,21.5,0)
+		var a: Dictionary = g.actors.back()
+		a[key] = g._line(21,21,17,17)
+		a.waypoint = 1
+		var target: Dictionary = g._acquire(a)
+		check(target.get("proto") in ["gate","wall"],"A diagonal seam gives %s a real siege target" % key)
+		for i in range(22): g.advance_slice()
+		check(a.x>=21 and a.y>=21 and target.get("hp",650)<650,"An intact seam holds while %s attacks it" % key)
+		if target.is_empty(): continue
+		target.hp = 0
+		g._structure_down(target)
+		var through := false
+		for i in range(32):
+			g.advance_slice()
+			if Vector2i(a.x,a.y)==Vector2i(target.x,target.y): through=true
+		check(through and a.x<21 and a.y<21,"The file takes the real gap as soon as it opens")
+	# Drifting along a building can leave the next waypoint more than one
+	# cell away. A fast step cannot pass through a wall en route to open land.
+	var g = fresh()
+	var wall: Dictionary = g._add_structure(0,"wall",32,30,650,"europe",0)
+	g._spawn_actor(-1,"hell-ember",33.2,30.5,0)
+	var a: Dictionary = g.actors.back()
+	a.pace = 1.85
+	g._follow_route(a,[Vector2i(31,30)],"waypoint",.3,true)
+	check(a.x>=33,"Crossed tiles block a long step even when the destination is clear")
+	g._spawn_actor(-1,"hell-bird",33.2,30.5,0)
+	var bird: Dictionary = g.actors.back()
+	bird.pace = 1.85
+	g._follow_route(bird,[Vector2i(31,30)],"waypoint",.3,true)
+	check(bird.x<32 and wall.hp==650,"Flying enemies can pass the same wall")
+
+func approach() -> void:
+	var g=fresh()
+	var wall: Dictionary = g._structure_at(15,11)
+	# A formation squeezed sideways after fighting has lost its old center.
+	# It must approach the blocking section instead of waiting out of range.
+	g._spawn_actor(-1,"hell-ember",17.35,11.5,0)
+	var a: Dictionary=g.actors.back()
+	a.raid_path=g._line(15,11,8,11)
+	a.waypoint=0
+	for i in range(12): g.advance_slice()
+	check(a.x>=16 and wall.hp<wall.max_hp,"An off-center raider closes to melee range without entering the wall")
+	for x in [-1,1]:
+		for y in [-1,1]:
+			var start:=Vector2(43.5,43.5)
+			var end:=start+Vector2(x,y)
+			var side: Dictionary=g._add_structure(0,"corner",43+x,43,650,"europe",0)
+			check(g._fort_between(start,end).get("id")==side.id and g._fort_between(end,start).get("id")==side.id,"Corner checks are symmetric in every direction")
+			side.hp=0
+
+func melee() -> void:
+	var g = fresh()
+	var wall: Dictionary = g._structure_at(15,11)
+	g._spawn_actor(0,"spear",14.85,11.5,0)
+	var guard: Dictionary = g.actors.back()
+	g._spawn_actor(-1,"hell-reaver",16.15,11.5,0)
+	var raider: Dictionary = g.actors.back()
+	raider.raid_path = g._line(16,11,8,11)
+	raider.waypoint = 1
+	check(g._acquire(raider).get("id")==wall.id and g._acquire(guard).is_empty(),"An intact wall stops melee in both directions")
+	guard.tactical_target = raider.id
+	check(g._acquire(guard).is_empty(),"A focus order cannot bypass the wall")
+	g.advance_slice()
+	check(guard.hp==C.UNITS.spear.hp and raider.hp==C.UNITS["hell-reaver"].hp and wall.hp<wall.max_hp,"Only the blocking wall takes damage")
+	guard.proto="archer"
+	check(g._acquire(guard).get("id")==raider.id,"Archers still shoot over fortifications")
+	guard.proto="spear"
+	wall.hp=0
+	g._structure_down(wall)
+	check(g._acquire(raider).get("id")==guard.id and g._acquire(guard).get("id")==raider.id,"Melee resumes across an actual breach")
+	var h=fresh()
+	var house: Dictionary=h._add_structure(0,"house",14,11,180,"europe",0)
+	h._spawn_actor(-1,"hell-tidelord",16.1,11.5,0)
+	var boss: Dictionary=h.actors.back()
+	boss.raid_path=h._line(16,11,8,11)
+	boss.waypoint=1
+	check(h._acquire(boss).get("proto")=="wall","The boss cannot hit a building through an intact wall")
+	h._structure_at(15,11).hp=0
+	check(h._acquire(boss).get("id")==house.id,"The exposed building becomes a target")
+
 func repairs() -> void:
 	var g = fresh()
 	var b: Dictionary = g._structure_at(15,11)
@@ -137,6 +224,9 @@ func dispatch() -> void:
 
 func _initialize() -> void:
 	breach()
+	diagonal()
+	approach()
+	melee()
 	repairs()
 	legacy_crew()
 	dispatch()

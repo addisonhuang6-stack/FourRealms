@@ -1286,6 +1286,7 @@ func _spread_attackers(actor: Dictionary, site: Dictionary, seconds: float) -> v
 	var point := pos + tangent * clampf(shift, -limit, limit)
 	var cell := Vector2i(point.floor())
 	if Catalog.move_factor(_terrain_at(cell.x,cell.y),actor.proto) <= 0 or _ground_block(actor,cell.x,cell.y): return
+	if not _fort_between(pos,point,actor.owner).is_empty(): return
 	if point.distance_to(point.clamp(Vector2(area.position),Vector2(area.end))) > attack_range(actor): return
 	actor.x = point.x
 	actor.y = point.y
@@ -1326,13 +1327,17 @@ func _step_toward(actor: Dictionary, dest: Vector2, seconds: float) -> void:
 	var probe := position + direction.normalized() * 0.45
 	var ahead := Vector2i(floori(probe.x), floori(probe.y))
 	var factor := Catalog.move_factor(_terrain_at(ahead.x, ahead.y), proto)
-	if factor <= 0.0 or _ground_block(actor, ahead.x, ahead.y):
+	var ground := survival and not Catalog.has_tag(proto,"air")
+	var blocked := _ground_block(actor,ahead.x,ahead.y) or (ground and not _fort_between(position,probe,actor.owner).is_empty())
+	if factor <= 0.0 or blocked:
 		if survival and actor.owner>=0 and not Catalog.has_tag(proto,"ranged"):
 			_guard_detour(actor,position,dest,seconds)
 		return
 	var velocity := _travel_speed(actor) * factor
 	var next := position.move_toward(dest, velocity * seconds)
-	if survival and _ground_block(actor,floori(next.x),floori(next.y)): return
+	if ground:
+		if _ground_block(actor,floori(next.x),floori(next.y)): return
+		if not _fort_between(position,next,actor.owner).is_empty(): return
 	actor["x"] = next.x
 	actor["y"] = next.y
 	movement_tracks[int(actor["id"])] = PackedVector3Array([Vector3(next.x, next.y, 1.0)])
@@ -1353,6 +1358,7 @@ func _guard_detour(actor: Dictionary, position: Vector2, dest: Vector2, seconds:
 		var cell: Vector2i=actor.detour_next
 		if _ground_block(actor,cell.x,cell.y): return
 		var next := position.move_toward(Vector2(cell)+Vector2.ONE*.5,_travel_speed(actor)*seconds)
+		if not _fort_between(position,next,actor.owner).is_empty(): return
 		actor.x=next.x
 		actor.y=next.y
 		movement_tracks[actor.id] = PackedVector3Array([Vector3(next.x,next.y,1.0)])
@@ -1392,6 +1398,7 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 	var track := PackedVector3Array()
 	var blocked := false
 	var dashing := int(actor["dash"]) > 0
+	var ground := survival and not Catalog.has_tag(proto,"air")
 	while index < route.size() and elapsed < seconds:
 		var cell: Vector2i = route[index]
 		var factor := Catalog.move_factor(_terrain_at(cell.x, cell.y), proto)
@@ -1399,19 +1406,26 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 			factor = Catalog.move_factor("bridge", proto)
 		if survival and use_bridged_passes and factor > 0.0 and actor.owner < 0:
 			factor = maxf(factor, .93)
-		if factor <= 0.0 or _ground_block(actor, cell.x, cell.y):
+		if factor <= 0.0:
 			blocked = true
 			break
 		var goal := Vector2(cell) + Vector2(.5, .5)
 		var velocity := speed * factor * (1.8 if dashing else 1.0)
 		if velocity <= 0.0: break
 		var required := position.distance_to(goal) / velocity
-		if required <= seconds - elapsed:
-			position = goal
+		var arrived := required <= seconds - elapsed
+		var next := goal if arrived else position.move_toward(goal, velocity * (seconds - elapsed))
+		# A displaced raider can still close to striking distance even when
+		# the waypoint is occupied. Test the actual step before committing it.
+		var probe := Vector2i(next.floor()) if ground and actor.owner < 0 else cell
+		if _ground_block(actor,probe.x,probe.y) or (ground and not _fort_between(position,next,actor.owner).is_empty()):
+			blocked = true
+			break
+		position = next
+		if arrived:
 			elapsed += required
 			index += 1
 		else:
-			position = position.move_toward(goal, velocity * (seconds - elapsed))
 			elapsed = seconds
 		if required > 0.0:
 			track.append(Vector3(position.x, position.y, elapsed / seconds))
@@ -1582,7 +1596,9 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 		var hit:={"from":source.id,"to":victim.id,"amount":strike.amount,
 			"impact":Orders.center(victim),"origin":Orders.center(source),
 			"weapon":source.proto,"owner":source.owner}
-		if victim.owner==0: hit["alarm"]=hit.impact
+		if victim.owner==0:
+			hit["alarm"]=hit.impact
+			if source.has("origin_wave"): hit["origin_wave"]=source.origin_wave
 		hit["hp_lost"]=minf(maxf(victim.hp,0),strike.amount)
 		hit["lethal"]=victim.hp<=strike.amount
 		hit["strike_seq"]=source.get("strike_seq",0)
@@ -1729,7 +1745,7 @@ func _spawn_survival_wave() -> void:
 	if next_wave_tick < 0 or tick < next_wave_tick: return
 	var plan: Dictionary = wave_plans[wave]
 	var estimate: int = plan.size if reported_size < 0 else reported_size
-	active_dispatch = {"number":wave+1, "public_size":estimate, "trusted":trusts_dispatch(),
+	active_dispatch = {"number":wave+1, "departed":tick, "public_size":estimate, "trusted":trusts_dispatch(),
 		"theme":plan.theme, "debut":plan.debut, "tip":plan.tip}
 	_settle_report()
 	wave += 1
@@ -2120,17 +2136,19 @@ func _acquire(actor: Dictionary) -> Dictionary:
 		if not enemy.is_empty() and enemy.owner < 0:
 			var point := Vector2(actor.x,actor.y)
 			if enemy.kind == "actor":
-				if point.distance_squared_to(Vector2(enemy.x,enemy.y)) <= reach * reach: return enemy
+				var aim := Vector2(enemy.x,enemy.y)
+				if point.distance_squared_to(aim) <= reach * reach and not _melee_blocked(actor,aim): return enemy
 			elif actor.get("priority",false):
 				var area: Rect2i = enemy.footprint
-				if point.distance_to(point.clamp(Vector2(area.position),Vector2(area.end))) <= reach: return enemy
+				var aim := point.clamp(Vector2(area.position),Vector2(area.end))
+				if point.distance_to(aim) <= reach and not _melee_blocked(actor,aim,enemy.id): return enemy
 	if actor.get("priority",false): return {}
 	if actor.has("ground_focus"):
 		var spot:=Vector2(actor.ground_focus)+Vector2.ONE*.5
-		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner)
+		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner,actor)
 		if not victim.is_empty() and Vector2(actor.x,actor.y).distance_to(Vector2(victim.x,victim.y))<=reach: return victim
 		return {}
-	var unit_target := _nearest_actor(float(actor["x"]), float(actor["y"]), reach, int(actor["owner"]))
+	var unit_target := _nearest_actor(float(actor["x"]), float(actor["y"]), reach, int(actor["owner"]),actor)
 	if not unit_target.is_empty():
 		return unit_target
 	var best: Dictionary = {}
@@ -2140,6 +2158,9 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	var y := float(actor["y"])
 	var raiding := survival and int(actor.owner) < 0
 	var path: Array = actor.get("raid_path",actor.get("return_path",[])) if raiding else []
+	var obstacle: Dictionary = {}
+	if raiding and actor.waypoint < path.size() and not Catalog.has_tag(proto,"air"):
+		obstacle = _fort_between(Vector2(x,y),Vector2(path[actor.waypoint])+Vector2.ONE*.5)
 	var blocker: Dictionary = {}
 	# A unit can strike any occupied tile, including the far edge of a 4x4 keep.
 	for structure in _nearby(x, y, reach + 3.5, structure_sectors[int(int(actor["owner"]) >= 0)], structures):
@@ -2160,7 +2181,7 @@ func _acquire(actor: Dictionary) -> Dictionary:
 		# A redirected formation only engages another kingdom's defenses
 		# if a structure physically blocks its next step.
 		if survival and actor.owner<0 and actor.has("return_path") and structure.owner!=actor.lane:
-			if actor.waypoint>=actor.return_path.size() or not plot.has_point(actor.return_path[actor.waypoint]): continue
+			if obstacle.get("id") != structure.id and (actor.waypoint>=path.size() or not plot.has_point(path[actor.waypoint])): continue
 		var dx := clampf(x, plot.position.x, plot.end.x) - x
 		var dy := clampf(y, plot.position.y, plot.end.y) - y
 		var dist := dx * dx + dy * dy
@@ -2168,9 +2189,10 @@ func _acquire(actor: Dictionary) -> Dictionary:
 		if raiding and structure.proto in Strategy.PARAPETS:
 			# Never stop to dismantle a wall beside an open lane. Even a
 			# blocking wall comes after other buildings already in reach.
-			if actor.waypoint < path.size() and plot.has_point(path[actor.waypoint]):
+			if obstacle.get("id") == structure.id:
 				blocker = structure
 			continue
+		if _melee_blocked(actor,Vector2(x+dx,y+dy),structure.id): continue
 		var order := int(structure_search_order.get(int(structure["id"]), -1))
 		if dist == best_d and order < best_order: continue
 		best = structure
@@ -2249,7 +2271,7 @@ func _nearby(x: float, y: float, reach: float, sectors: Dictionary, fallback: Ar
 	return candidates
 
 
-func _nearest_actor(x: float, y: float, reach: float, enemy_of: int) -> Dictionary:
+func _nearest_actor(x: float, y: float, reach: float, enemy_of: int, attacker: Dictionary = {}) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d := reach * reach
 	var best_order := -1
@@ -2262,6 +2284,7 @@ func _nearest_actor(x: float, y: float, reach: float, enemy_of: int) -> Dictiona
 		var dy := float(other["y"]) - y
 		var dist := dx * dx + dy * dy
 		if dist > best_d: continue
+		if _melee_blocked(attacker,Vector2(other.x,other.y)): continue
 		var order := int(actor_search_order.get(int(other["id"]), -1))
 		if dist == best_d and order < best_order: continue
 		best = other
@@ -2295,6 +2318,53 @@ func _path_for(actor: Dictionary) -> Array:
 	if int(actor["owner"]) < 0:
 		return lanes[lane]
 	return siege_paths[lane]
+
+# Marching and melee use the same grid traversal. At an exact corner both
+# flanking cells matter, even if the diagonal destination itself is open.
+func _fort_at(cell: Vector2i, mover: int) -> Dictionary:
+	var site := _structure_at(cell.x,cell.y)
+	if site.is_empty() or site.proto not in Town.PARTS: return {}
+	if site.owner == mover and site.proto == "gate" and site.built: return {}
+	return site
+
+func _fort_between(start: Vector2, end: Vector2, mover := -1) -> Dictionary:
+	var cell := Vector2i(start.floor())
+	var last := Vector2i(end.floor())
+	if cell == last: return {}
+	if abs(cell.x-last.x) + abs(cell.y-last.y) == 1:
+		return _fort_at(last,mover)
+	var step := (last-cell).sign()
+	var delta := (end-start).abs()
+	# Compare boundary times by cross multiplication, avoiding division on
+	# horizontal or vertical paths. Distances are measured from the start.
+	var dx := absf(cell.x + int(step.x > 0) - start.x) * delta.y
+	var dy := absf(cell.y + int(step.y > 0) - start.y) * delta.x
+	while cell != last:
+		var corner := cell.x != last.x and cell.y != last.y and is_equal_approx(dx,dy)
+		if corner:
+			var side := _fort_at(cell + Vector2i(step.x,0),mover)
+			if not side.is_empty(): return side
+			side = _fort_at(cell + Vector2i(0,step.y),mover)
+			if not side.is_empty(): return side
+			cell += step
+			dx += delta.y
+			dy += delta.x
+		elif cell.y == last.y or (cell.x != last.x and dx < dy):
+			cell.x += step.x
+			dx += delta.y
+		else:
+			cell.y += step.y
+			dy += delta.x
+		var site := _fort_at(cell,mover)
+		if not site.is_empty(): return site
+	return {}
+
+func _melee_blocked(actor: Dictionary, point: Vector2, target_id := -1) -> bool:
+	if not survival or actor.is_empty(): return false
+	var proto: String = actor.proto
+	if Catalog.has_tag(proto,"air") or Catalog.has_tag(proto,"ranged") or proto in ["hell-liar","sig-persian-ballista"]: return false
+	var obstacle := _fort_between(Vector2(actor.x,actor.y),point)
+	return not obstacle.is_empty() and obstacle.id != target_id
 
 func _ground_block(actor: Dictionary, x: int, y: int) -> bool:
 	if Catalog.has_tag(str(actor["proto"]), "air"):

@@ -371,6 +371,10 @@ func click(event: InputEventMouseButton) -> bool:
 	return true
 
 func unit_status(a: Dictionary) -> String:
+	if a.owner < 0 and a.has("origin_wave"):
+		var source := "Wave %02d" % a.origin_wave if a.origin_wave > 0 else "Rift"
+		if host.Catalog.has_tag(a.proto,"air"): return source + " · Flying"
+		return source
 	var text:="Marching" if a.get("stance")=="siege" else "Defending"
 	if a.get("deployed",false): text="Deployed · −25% damage taken"
 	elif a.get("halted",false): text="Stopped · fire in range"
@@ -386,7 +390,7 @@ func unit_status(a: Dictionary) -> String:
 func after_tick() -> void:
 	for hit in host.game.combat_events:
 		if hit.has("alarm"):
-			host.hud.attack_alert()
+			host.hud.attack_alert(hit.get("origin_wave",-1),hit.get("weapon",""))
 			alert_cell=hit.alarm
 			alert_until=host.game.tick+5
 			break

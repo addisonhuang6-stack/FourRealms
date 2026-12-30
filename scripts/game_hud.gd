@@ -623,7 +623,7 @@ func build_dispatch() -> void:
 func _flash_dispatch(g) -> void:
 	var news: Dictionary = g.active_dispatch
 	if news.get("number",0) != g.wave: return
-	dispatch_title.text = "WAVE %02d    /    FIELD REPORT" % g.wave
+	dispatch_title.text = "WAVE %02d   ·   LEFT HELL GATE" % g.wave
 	dispatch_size.text = "%s force reported" % host.Catalog.REPORT_SIZES[news.public_size]
 	var threat: String = news.theme if news.debut.is_empty() else host.Catalog.UNITS[news.debut].name
 	dispatch_detail.text = "%s  ·  %s" % [threat,news.tip]
@@ -1071,11 +1071,15 @@ func announce(text: String, color: Color, duration := 4000) -> void:
 	prompt_until = Time.get_ticks_msec()+duration
 	prompt.show()
 
-func attack_alert() -> void:
+func attack_alert(origin_wave := -1, weapon := "") -> void:
 	var now := Time.get_ticks_msec()
 	if now < quiet_until: return
 	quiet_until = now + 12000
-	announce("Under attack    ·    Space jumps to the fight",RED,3200)
+	var source := "Under attack"
+	if origin_wave >= 0:
+		source = "Wave %02d" % origin_wave if origin_wave > 0 else "Rift"
+		source += " air attack" if not weapon.is_empty() and host.Catalog.has_tag(weapon,"air") else " attack"
+	announce(source + "    ·    Space jumps to the fight",RED,3200)
 
 func _refresh_prompt(g) -> void:
 	if g.survival and g.wave > announced_wave:
@@ -1131,7 +1135,8 @@ func _update_cost_hint() -> void:
 func _process(delta: float) -> void:
 	if backdrop.visible: return
 	if dispatch.visible and not host.paused:
-		dispatch_left -= delta
+		# Keep fast-forward from carrying the launch notice into the assault.
+		dispatch_left -= delta * maxf(1.0,host.speed / 2.0)
 		if dispatch_left <= 0.0: dispatch.hide()
 	if cost_hint.visible and cursor_pos.is_finite():
 		if modal_scrim.visible or get_viewport().gui_get_hovered_control()!=null: cost_hint.hide()
@@ -1435,19 +1440,47 @@ func refresh() -> void:
 	if g.winner!="" and not host.result_shown:
 		host.result_shown=true;show_result()
 
+# Show contact separately from departure. A defender only knows about
+# survivors in live sight. Never use the hidden roster or its true size.
+func _visible_raids(g) -> PackedStringArray:
+	var waves := {}
+	for actor in g.actors:
+		if actor.owner >= 0 or actor.hp <= 0 or actor.aboard != 0 or not actor.has("origin_wave"): continue
+		if g.sees(floori(actor.x),floori(actor.y)): waves[actor.origin_wave] = true
+	var numbers := waves.keys()
+	numbers.sort()
+	var labels := PackedStringArray()
+	for number in numbers:
+		labels.append("W%02d" % number if number > 0 else "Rift")
+	return labels
+
 func refresh_survival(g: RefCounted) -> void:
 	var progress := 0 if g.wave_start_count == 0 else floori(100.0*g.wave_cleared()/g.wave_start_count)
 	shield_bar.max_value = 100
 	shield_bar.value = progress
-	wave_label.tooltip_text = "The countdown starts after 80–100% of this wave falls. Stronger waves take longer to arrive."
+	var sightings := _visible_raids(g) if g.traitor != 0 else PackedStringArray()
+	var since := -1
+	if g.active_dispatch.get("number") == g.wave and g.active_dispatch.has("departed"):
+		since = g.tick - int(g.active_dispatch.departed)
+	var detail := "The timer counts down to departure from Hell Gate. Armies still have to march."
+	if g.wave > 0:
+		if since >= 0: detail += "\nWave %02d left %ds ago." % [g.wave,since]
+		detail += "\n%d%% cleared across all four kingdoms. The next timer starts at 80–100%%." % progress
 	if g.wave == host.Catalog.WAVE_COUNT:
 		wave_label.text = "%d left" % g.remaining_invaders()
-		wave_label.tooltip_text = "Clear every remaining enemy to win."
+		detail = "Clear every remaining enemy to win."
 	elif g.next_wave_tick >= 0:
-		wave_label.text = "Next in %ds" % maxi(0,g.next_wave_tick-g.tick)
-		if g.wave == 0: wave_label.tooltip_text = "Prepare for the first attack."
+		wave_label.text = "Departs in %ds" % maxi(0,g.next_wave_tick-g.tick)
+	elif sightings.size() == 1:
+		wave_label.text = sightings[0] + " in sight"
+	elif sightings.size() > 1:
+		wave_label.text = " + ".join(sightings) if sightings.size() == 2 else "Mixed waves"
+	elif since >= 0 and progress == 0:
+		wave_label.text = "Departed" if since == 0 else "Left %ds ago" % since
 	else:
 		wave_label.text = "%d%% cleared" % progress
+	if not sightings.is_empty(): detail += "\nIn sight now  ·  " + ", ".join(sightings)
+	wave_label.tooltip_text = detail
 	var standing := 0
 	for ally in range(1, 4):
 		if not g.fallen[ally]:

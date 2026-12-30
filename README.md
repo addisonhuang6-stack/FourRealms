@@ -102,7 +102,9 @@ The opening lasts 30 game seconds. Wave 1 sends seven enemies toward each kingdo
 
 **Watch the center.** Every wave forms inside the fortress at the center of the map. Four columns leave through the four Hell Gates. They march quickly in open country and slow down for the assault. Ground troops navigate around mountains, seas and lakes. Troops go around a ridge at their usual pace. Bridges can connect towns across water. The traitor can change the destination from wave 21. New troops still depart from the center and units already marching turn from their current positions. Extra rift raiders use the same starting area.
 
-The right panel tracks clearance and switches to a countdown when the threshold is met. Wave 25 requires clearing every surviving invader.
+**Read the wave clock.** “Departs in” counts down to the next departure from Hell Gate. The clearance bar covers all four kingdoms. Your own fight may still be going when the countdown begins. In open country the base march speed is 8.5 tiles per game second before terrain modifiers. The final approach slows near the target keep. Fog can hide much of the trip, especially at 4× speed.
+
+The clock identifies waves in live sight. For example, “W01 + W02” means you can see troops from both waves. Hover for departure time and clearance. Select an enemy to identify its wave or a rift reinforcement. Attack alerts name the attacking wave and flag air attacks. **Space** jumps to the last attack. Wave 25 requires clearing every surviving invader.
 
 | Upcoming strength | Threat points across four formations | Countdown after clearance |
 |---|---:|---:|
@@ -112,7 +114,7 @@ The right panel tracks clearance and switches to a countdown when the threshold 
 
 An Ember counts for one point, an Iron Ram for four and the Tidelord for sixteen. The full weights are in [wave_plan.gd](scripts/wave_plan.gd). An elite formation can give you more preparation time than a larger group of Embers.
 
-**Guard the breach.** Ground troops can reroute through a nearby opening. They engage defenders in reach, then attack buildings along the way to the keep. They only stop to batter walls, corners and gates that block their route. A second ring can slow them down. Visible invaders make the buildings that hide them fade temporarily.
+**Guard the breach.** Ground troops cannot slip through diagonal seams, and melee attacks cannot reach through intact fortifications. Ground troops can reroute through a nearby opening. Flying units can cross walls and archers can fire over them. They engage defenders in reach, then attack buildings along the way to the keep. They only stop to batter walls, corners and gates that block their route. A second ring can slow them down. Visible invaders make the buildings that hide them fade temporarily.
 
 - **Defender** — Keep your city alive and clear all 25 waves. One computer kingdom is a traitor. If an ally falls, its future column marches on you until an army order overrides the route.
 - **Traitor** — Protect your own city while bringing down two rival keeps. Your troops still defend your city. The Hell army can also destroy you if you neglect your own defenses.
