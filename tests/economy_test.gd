@@ -26,8 +26,9 @@ func food_after_minute(g: RefCounted) -> int:
 
 func _initialize() -> void:
 	var g = fresh()
-	# Isolate both minute-long measurements from deaths and combat loot.
-	g.next_wave_tick = 2*Rules.UPKEEP_EVERY+1
+	# Test a full minute each of idle mouths, the farm and the mine.
+	# A raid in minute three can destroy the mine before the final carts.
+	g.next_wave_tick = 3*Rules.UPKEEP_EVERY+1
 
 	# --- three resources, starting stocks ---
 	expect(g.food[0] == 150, "Every kingdom starts with 150 food")
@@ -63,6 +64,7 @@ func _initialize() -> void:
 	var ore_preview: int = g.income_ore_total(0)
 	var silver_start: int = g.silver[0]
 	for i in range(Rules.UPKEEP_EVERY): g.step()
+	expect(g.wave==0 and g.income_ore_total(0)==ore_preview, "Mine output stayed constant throughout the measured minute")
 	var shipped: int=g.ore[0]
 	for cart in g.caravans:
 		if cart.owner==0: shipped+=cart.ore
