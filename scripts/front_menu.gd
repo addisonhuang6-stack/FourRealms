@@ -76,11 +76,11 @@ static func help(ui) -> void:
 	var box: VBoxContainer = ui.overlay_box
 	box.add_child(ui.label("How to Play",32,ui.GOLD))
 	var tips := [
-		["01    Defend your keep", "Survive 25 waves and clear the field. Press C to choose a strategy. The council pauses the battle."],
-		["02    Build and advance", "Q opens Town. W opens Forts. Place buildings on green ground. Peasants build automatically. V shows the next technology and its unlocks."],
-		["03    Command your army", "E recruits archers immediately. Drag to select troops, then right-click to move or attack. P selects the army. H centers your keep."],
-		["04    Watch the dispatch", "Ranks leave the center. Reports may be false. Clear 80–100% to start the next timer. Shift + M opens sight and diplomacy. Space jumps to combat."],
-		["05    Manage the town", "K repairs. L sells. To check a refund first, select a building and press Delete twice. Right-click ends placement. F1 lists every shortcut."],
+		["01    Defend your keep", "Survive all 25 waves. Defeat 80–100% of a wave to start the next timer. Reports can be false."],
+		["02    Build", "Q opens Town. W opens Forts. Place buildings on green tiles. V shows which building unlocks the next upgrade."],
+		["03    Command troops", "E opens all land troops. Drag to select, then right-click to move or attack. H returns home. F1 lists the controls."],
+		["04    Contact a kingdom", "Ask for aid, share a tower view or trade from the right panel. Shift + M opens messages and the wave 20 vote."],
+		["05    Play as traitor", "Protect your keep and destroy two rivals. Report Small to slow their defenses. From wave 21, click Attack to send all invaders to one rival."],
 	]
 	for tip in tips:
 		box.add_child(ui.label(tip[0],18,ui.GOLD))

@@ -1,13 +1,13 @@
 extends VBoxContainer
-## A letter desk inside the paused map. No extra popups during combat.
+## Use the same paused map for direct actions, correspondence and the vote.
 const D = preload("res://scripts/diplomacy.gd")
 const T = preload("res://scripts/convoys.gd")
 const C = preload("res://scripts/catalog.gd")
-const TABS := ["Orders","Letters","Summit"]
+const TABS := {"aid":"Ask for aid","link":"Share sight","trade":"Trade","inbox":"Inbox","summit":"Wave 20 vote"}
 var board
 var hud
 var g
-var tab:=0
+var tab:="aid"
 var other:=1
 var offer:=0
 var tower_index:=0
@@ -16,7 +16,7 @@ var target:=C.CORNERS[0]
 var feedback:=""
 var scroller:=ScrollContainer.new()
 var content:=VBoxContainer.new()
-var tabs: Array[Button]=[]
+var tabs: Dictionary={}
 var status: Label
 var marker:=Vector2i(-1,-1)
 var tower_point:=Vector2i(-1,-1)
@@ -26,19 +26,20 @@ func setup(chart) -> void:
 	hud=board.hud
 	custom_minimum_size.x=340
 	add_theme_constant_override("separation",9)
-	add_child(hud.label("FOUR KINGDOMS    /    DISPATCHES",13,hud.GOLD))
 	add_child(hud.label("Diplomacy",30))
-	var strip:=HBoxContainer.new()
-	add_child(strip)
-	for i in range(TABS.size()):
-		tabs.append(button(strip,TABS[i],switch.bind(i)))
+	for group in [["aid","link","trade"],["inbox","summit"]]:
+		var strip:=HBoxContainer.new()
+		add_child(strip)
+		for page in group:
+			tabs[page]=button(strip,TABS[page],switch.bind(page))
+			tabs[page].add_theme_font_size_override("font_size",14)
 	status=hud.wrapped_label("",15,hud.GOLD)
 	add_child(status)
 	add_child(HSeparator.new())
 	scroller.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroller.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroller)
-	content.add_theme_constant_override("separation",8)
+	content.add_theme_constant_override("separation",10)
 	content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	scroller.add_child(content)
 
@@ -59,9 +60,15 @@ func line(title: String, gold:=false) -> void:
 
 func section(title: String) -> void:
 	if content.get_child_count()>0: content.add_child(HSeparator.new())
-	content.add_child(hud.wrapped_label(title,13,hud.GOLD))
+	content.add_child(hud.wrapped_label(title,14,hud.GOLD))
 
-func open() -> void:
+func incoming_count(game) -> int:
+	var count:=0
+	for req in game.diplomacy.letters:
+		if req.recipient==0: count+=1
+	return count
+
+func open(page: String="") -> void:
 	g=hud.host.game
 	visible=g.survival
 	if not visible: return
@@ -70,15 +77,20 @@ func open() -> void:
 	while other<3 and g.fallen[other]: other+=1
 	tower_index=0
 	offer=0
-	var s: Dictionary=g.diplomacy.summit
-	var needs_vote: bool=not s.is_empty() and not s.decided and not s.votes.has(0)
-	switch(2 if needs_vote else (1 if g.diplomacy.unread>0 else 0))
+	if page.is_empty():
+		var s: Dictionary=g.diplomacy.summit
+		if not s.is_empty() and not s.decided and not s.votes.has(0): page="summit"
+		elif g.diplomacy.unread>0 or incoming_count(g)>0: page="inbox"
+		else: page="aid"
+	switch(page)
 
-func switch(value: int) -> void:
+func switch(value: String) -> void:
 	tab=value
 	feedback=""
 	picking=""
 	scroller.scroll_vertical=0
+	if tab=="link": board._home()
+	if tab=="summit" and not g.diplomacy.summit.is_empty(): board._world()
 	render()
 
 func render() -> void:
@@ -87,29 +99,39 @@ func render() -> void:
 		child.queue_free()
 	marker=Vector2i(-1,-1)
 	tower_point=Vector2i(-1,-1)
-	for i in range(tabs.size()):
-		tabs[i].modulate=hud.GOLD if i==tab else Color.WHITE
-		tabs[i].text=TABS[i]
-	if tab==1:
+	for page in tabs:
+		tabs[page].modulate=hud.GOLD if page==tab else Color.WHITE
+		tabs[page].text=TABS[page]
+	if tab=="inbox":
 		g.diplomacy.unread=0
 		hud.refresh()
-	if g.diplomacy.unread>0: tabs[1].text+=" (%d)" % g.diplomacy.unread
-	if g.wave==20 and not g.diplomacy.summit.get("votes",{}).has(0): tabs[2].text+="  !"
+	var count:=maxi(incoming_count(g),g.diplomacy.unread)
+	if count>0: tabs.inbox.text+=" (%d)" % count
+	if g.wave==20 and not g.diplomacy.summit.get("votes",{}).has(0): tabs.summit.text="Vote now"
 	status.visible=feedback!=""
 	status.text=feedback
 	match tab:
-		0: compose()
-		1: inbox()
-		2: summit()
+		"inbox": inbox()
+		"summit": summit()
+		_: compose()
 	board.chart.queue_redraw()
 
 func issue(data: Dictionary) -> void:
 	var unread: int=g.diplomacy.unread
 	var reason: String=g.order(0,"diplomacy",data)
-	# The sender already saw this action at the desk.
+	# The sender has already seen this action.
 	g.diplomacy.unread=unread
 	if reason=="":
-		feedback={"send":"Letter sent. Resume play for a reply.","reply":"Reply sent.","vote":"Vote recorded. You can change it until wave 21."}.get(data.action,"Order issued.")
+		feedback={
+			"send":"Sent. Resume play to get a reply.",
+			"reply":"Reply sent.",
+			"vote":"Vote saved. Change it before wave 21.",
+			"recall":"Troops are heading home.",
+			"escort":"Troops are moving to your cart.",
+			"return":"Cart recalled. Supplies return when it arrives.",
+			"reroute":"Cart route changed.",
+			"unlink":"Shared sight ended."
+		}.get(data.action,"Order sent.")
 		if data.action in ["reply","unlink"]:
 			board._build_chart()
 			hud.host._sync()
@@ -121,7 +143,7 @@ func issue(data: Dictionary) -> void:
 
 func choose(mode: String) -> void:
 	picking="" if mode==picking else mode
-	feedback="" if picking=="" else "Click the map to set the "+("beacon." if picking=="beacon" else "cart waypoint.")
+	feedback="" if picking=="" else ("Click where you need help." if picking=="beacon" else "Click where your cart should pass.")
 	render.call_deferred()
 
 func pick(cell: Vector2i) -> bool:
@@ -129,89 +151,160 @@ func pick(cell: Vector2i) -> bool:
 	if picking=="beacon":
 		target=cell
 		picking=""
-		feedback="Beacon set. Send the letter when ready."
+		feedback=""
 		render()
 	else: issue({"action":"reroute","cell":cell})
 	return true
 
-func cycle(which: String) -> void:
-	match which:
-		"other":
-			for i in range(3):
-				other=other%3+1
-				if not g.fallen[other]: break
-		"offer": offer=(offer+1)%T.OFFERS.size()
-		"tower": tower_index+=1
+func select_kingdom(seat: int) -> void:
+	other=seat
+	feedback=""
 	picking=""
+	render.call_deferred()
+
+func select_option(index: int, kind: String) -> void:
+	if kind=="tower":
+		tower_index=index
+		var tower: Dictionary=D.towers(g,0)[index]
+		board._region(Vector2i(tower.x,tower.y))
+	else: offer=index
 	feedback=""
 	render.call_deferred()
+
+func picker(values: Array, selected: int, kind: String) -> void:
+	var menu:=OptionButton.new()
+	menu.name=kind.capitalize()+"Picker"
+	menu.custom_minimum_size.y=38
+	menu.add_theme_font_size_override("font_size",15)
+	menu.get_popup().add_theme_font_size_override("font_size",15)
+	for value in values: menu.add_item(value)
+	menu.select(selected)
+	menu.item_selected.connect(select_option.bind(kind))
+	content.add_child(menu)
 
 func tower_picker() -> int:
 	var options:=D.towers(g,0)
 	if options.is_empty():
-		line("No free tower. Complete a tower or end a pact.")
+		line("Build a tower or end an existing pact first.")
 		return -1
-	var tower: Dictionary=options[tower_index%options.size()]
-	var at:=Vector2i(tower.x,tower.y)
-	tower_point=at
-	button(content,"Tower  %s     ›" % str(at),cycle.bind("tower"))
-	return tower.id
+	var values: Array=[]
+	for tower in options:
+		values.append("Tower %d    ·    %s" % [values.size()+1,str(Vector2i(tower.x,tower.y))])
+	tower_index=mini(tower_index,options.size()-1)
+	picker(values,tower_index,"tower")
+	var selected: Dictionary=options[tower_index]
+	tower_point=Vector2i(selected.x,selected.y)
+	return selected.id
+
+func recipient() -> void:
+	section("Choose a kingdom")
+	var options:=row()
+	for i in range(1,4):
+		var title: String=hud.DIRECTIONS[i]+"\n"+D.name_of(g,i)
+		var b:=button(options,title,select_kingdom.bind(i))
+		b.disabled=g.fallen[i]
+		b.add_theme_font_size_override("font_size",14)
+		if i==other: b.modulate=hud.GOLD
+		if b.disabled: b.text=hud.DIRECTIONS[i]+"\nFallen"
+
+func send_button(title: String, details: Dictionary) -> void:
+	var command:={"action":"send","kind":tab,"other":other}
+	command.merge(details)
+	var b:=button(content,title,issue.bind(command))
+	b.add_theme_color_override("font_color",hud.TEAL)
+	b.custom_minimum_size.y=42
+	b.disabled=not picking.is_empty()
 
 func compose() -> void:
-	var d: Dictionary=g.diplomacy
-	if d.squads.has(0):
-		var squad: Dictionary=d.squads[0]
-		section("FIELD DETACHMENT")
-		line("Returning home" if squad.returning else ("Guarding your cart" if squad.escort>=0 else "Beacon  "+str(squad.goal)))
-		if not squad.returning: button(content,"Recall troops",issue.bind({"action":"recall"}))
-	var route:=T.route_for(g,0)
-	if not route.is_empty():
-		section("TRADE ROUTE   /   "+D.pair(g,route.parties))
-		var cart:=T.cart_for(g,0)
-		if cart.is_empty(): line("Waiting for the other cart.")
-		else:
-			var f: Dictionary=cart.freight
-			line("%d %s · %d HP · %s" % [f.amount,f.cargo,cart.hp,"Blocked" if f.blocked else ("Returning" if f.returning else "Outbound")])
-			button(content,"Locate cart",board._region.bind(Vector2i(cart.x,cart.y)))
-			var opts:=row()
-			button(opts,"Escort",issue.bind({"action":"escort"})).disabled=d.squads.has(0)
-			button(opts,"Cancel" if picking=="via" else "Via…",choose.bind("via"))
-			button(opts,"Recall",issue.bind({"action":"return"})).disabled=f.returning
-	for link in d.links:
-		if 0 not in link.parties: continue
-		var ally: int=link.parties[1] if link.parties[0]==0 else link.parties[0]
-		section("SHARED SIGHT   /   "+D.name_of(g,ally)+"   ·   PURPLE RING")
-		var tower:=D.Orders.find(g,link.towers[ally])
-		var options:=row()
-		if not tower.is_empty(): button(options,"View tower",board._region.bind(Vector2i(tower.x,tower.y)))
-		button(options,"End pact",issue.bind({"action":"unlink","other":ally}))
+	if tab=="aid": detachment()
+	if tab=="trade" and not T.route_for(g,0).is_empty():
+		cart_orders()
+		return
+	if tab=="link": shared_sight()
 	if g.fallen[other]:
 		line("No other kingdom is standing.")
 		return
-	section("RECIPIENT   /   CLICK TO CHANGE")
-	button(content,C.SEAT_NAME[other]+"    ·    "+D.name_of(g,other)+"     ›",cycle.bind("other"))
-	section("01    /    REQUEST AID")
-	marker=target
-	var options:=row()
-	button(options,"Cancel" if picking=="beacon" else "Pick  "+str(target),choose.bind("beacon"))
-	button(options,"Send beacon",issue.bind({"action":"send","kind":"aid","other":other,"cell":target}))
-	line("Ask for troops or 40 food. Replies can be false.")
-	section("02    /    SHARE ONE TOWER    ·    PURPLE")
-	var tower:=tower_picker()
-	if tower>=0: button(content,"Offer tower pact",issue.bind({"action":"send","kind":"link","other":other,"tower":tower}))
-	if route.is_empty():
-		section("03    /    TRADE     ·     GIVE  →  RECEIVE")
-		button(content,T.terms(offer)+"     ›",cycle.bind("offer"))
-		button(content,"Offer exchange",issue.bind({"action":"send","kind":"trade","other":other,"offer":offer}))
-	line("Letters expire after 60s. Close the map to resume the clock.")
+	recipient()
+	var country:=D.name_of(g,other)
+	for req in g.diplomacy.letters:
+		if req.kind!=tab or other not in [req.sender,req.recipient] or 0 not in [req.sender,req.recipient]: continue
+		if req.recipient==0:
+			line(country+" already sent you a request.")
+			button(content,"Read request",switch.bind("inbox"))
+		else:
+			line("Waiting for %s  ·  %ds left" % [country,req.expires-g.tick])
+			button(content,"Back to battle",board.close)
+		return
+	match tab:
+		"aid":
+			marker=target
+			section("Where do you need help?")
+			line("Your keep" if target==C.CORNERS[0] else "Map location  "+str(target))
+			button(content,"Cancel" if picking=="beacon" else "Pick on map",choose.bind("beacon"))
+			line("They can send troops, give 40 food or decline.")
+			send_button("Ask %s for help" % country,{"cell":target})
+		"link":
+			for link in g.diplomacy.links:
+				if 0 in link.parties and other in link.parties: return
+			section("Choose your tower")
+			line("Each side shares one tower's view. The purple ring marks your choice.")
+			var tower:=tower_picker()
+			if tower>=0: send_button("Offer shared sight to "+country,{"tower":tower})
+		"trade":
+			section("Choose an exchange")
+			var choices: Array=[]
+			for spec in T.OFFERS:
+				choices.append("Give %d %s    ·    Get %d %s" % [spec[1],spec[0],spec[3],spec[2]])
+			picker(choices,offer,"offer")
+			var goods: Array=T.OFFERS[offer]
+			var stock: int=g.get(goods[0])[0]
+			if stock<goods[1]:
+				line("You need %d more %s." % [goods[1]-stock,goods[0]])
+				return
+			line("Both sides send carts. You get supplies when theirs arrives.")
+			send_button("Offer trade to "+country,{"offer":offer})
+
+func detachment() -> void:
+	var squad: Dictionary=g.diplomacy.squads.get(0,{})
+	if squad.is_empty(): return
+	section("Your troops")
+	line("Returning home" if squad.returning else ("Guarding your cart" if squad.escort>=0 else "Sent to "+str(squad.goal)))
+	if not squad.returning: button(content,"Recall troops",issue.bind({"action":"recall"}))
+
+func cart_orders() -> void:
+	var route:=T.route_for(g,0)
+	section("Trading with "+D.name_of(g,route.parties[1] if route.parties[0]==0 else route.parties[0]))
+	var cart:=T.cart_for(g,0)
+	if cart.is_empty():
+		line("Waiting for the other cart.")
+		return
+	var f: Dictionary=cart.freight
+	line("%d %s · %d HP · %s" % [f.amount,f.cargo,cart.hp,"Blocked" if f.blocked else ("Returning" if f.returning else "Outbound")])
+	button(content,"Find cart",board._region.bind(Vector2i(cart.x,cart.y)))
+	var opts:=row()
+	button(opts,"Escort",issue.bind({"action":"escort"})).disabled=g.diplomacy.squads.has(0)
+	button(opts,"Cancel" if picking=="via" else "Reroute",choose.bind("via"))
+	button(opts,"Recall cart",issue.bind({"action":"return"})).disabled=f.returning
+	detachment()
+
+func shared_sight() -> void:
+	for link in g.diplomacy.links:
+		if 0 not in link.parties: continue
+		var ally: int=link.parties[1] if link.parties[0]==0 else link.parties[0]
+		section("Sharing sight with "+D.name_of(g,ally))
+		var tower:=D.Orders.find(g,link.towers[ally])
+		var options:=row()
+		if not tower.is_empty(): button(options,"View tower",board._region.bind(Vector2i(tower.x,tower.y)))
+		button(options,"Stop sharing",issue.bind({"action":"unlink","other":ally}))
 
 func reply_button(parent, req: Dictionary, title: String, answer: String, tower: int=-1) -> void:
 	button(parent,title,issue.bind({"action":"reply","id":req.id,"answer":answer,"tower":tower}))
 
 func inbox() -> void:
 	var d: Dictionary=g.diplomacy
-	for req in d.letters:
-		if 0 not in [req.sender,req.recipient]: continue
+	var mail: Array=d.letters.filter(func(req): return req.recipient==0)
+	mail.append_array(d.letters.filter(func(req): return req.sender==0))
+	for req in mail:
 		var incoming: bool=req.recipient==0
 		var seat: int=req.sender if incoming else req.recipient
 		section("%s   /   %s    ·    %ds" % ["FROM" if incoming else "TO",D.name_of(g,seat),req.expires-g.tick])
@@ -219,28 +312,29 @@ func inbox() -> void:
 			var spec: Array=T.OFFERS[req.offer]
 			var i:=2 if incoming else 0
 			line("Give %d %s to receive %d %s." % [spec[i+1],spec[i],spec[3-i],spec[2-i]])
-		else: line(req.detail)
+		elif req.kind=="aid": line("Help requested at "+str(req.goal))
+		else: line("Share the view from one tower each.")
 		if not incoming: continue
 		if req.kind=="aid":
 			marker=req.goal
-			button(content,"View beacon",board._region.bind(req.goal))
+			button(content,"Show location",board._region.bind(req.goal))
 			var opts:=row()
 			reply_button(opts,req,"Send troops","troops")
 			reply_button(opts,req,"Send 40 food","food")
-			if g.traitor==0: reply_button(content,req,"Promise only    ·    Traitor","bluff")
+			if g.traitor==0: reply_button(content,req,"Lie · Promise troops but send none","bluff")
 		elif req.kind=="link":
 			var tower:=tower_picker()
-			if tower>=0: reply_button(content,req,"Accept pact","accept",tower)
-		else: reply_button(content,req,"Accept    ·    send your cart","accept")
+			if tower>=0: reply_button(content,req,"Share this tower","accept",tower)
+		else: reply_button(content,req,"Accept and send cart","accept")
 		reply_button(content,req,"Decline","decline")
-	section("CORRESPONDENCE    /    NEWEST FIRST")
-	if d.log.is_empty(): line("No letters yet. Open Orders to contact a kingdom.")
+	section("Recent messages")
+	if d.log.is_empty(): line("No messages yet.")
 	for entry in d.log: line(entry)
 
 func summit() -> void:
 	var s: Dictionary=g.diplomacy.summit
-	section("WAVE 20    /    THREE VOTES TO PASS")
-	line("Vote during wave 20. Orders take effect as wave 21 departs. Without three votes, each city holds its own reserves.")
+	section("Choose a defense plan")
+	line("Three votes pass a plan for wave 21. Otherwise, each city defends itself.")
 	if s.is_empty():
 		for plan in D.PLANS: line("•  "+plan)
 		return
@@ -257,4 +351,4 @@ func summit() -> void:
 		line(D.name_of(g,seat)+"   ·   "+("Fallen" if g.fallen[seat] else choice))
 	section("DEFENSIVE POSITIONS")
 	for road in s.passes: button(content,"View pass    "+str(road.point),board._region.bind(road.point))
-	line("Up to three home troops per kingdom. Existing detachments stay on duty. Recall your squad from Orders.")
+	line("Each free kingdom can send up to 3 troops.")

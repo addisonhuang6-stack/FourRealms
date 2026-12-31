@@ -58,8 +58,11 @@ func run() -> void:
 	press(KEY_W)
 	check(m.armed_build=="wall" and m.hud.current_tab=="military","Walls")
 	press(KEY_E)
-	check(m.armed_build=="" and m.hud.current_tab=="soldiers","Infantry")
-	for item in m.hud.cards: check(not C.has_tag(item.proto,"cavalry"),"No cavalry in infantry")
+	check(m.armed_build=="" and m.hud.current_tab=="soldiers","All land troops")
+	var land=m.hud.cards.map(func(c):return c.proto)
+	for proto in m._unit_ids(false):
+		check(land.count(proto)==1,"All land troops appear once including "+proto)
+	check(not land.has("trade-cart") and not land.has("ship"),"No trade carts or ships in recruitable troops")
 	press(KEY_R)
 	check(m.hud.current_tab=="mounted" and not m.hud.cards.is_empty(),"Cavalry page")
 	for item in m.hud.cards: check(C.has_tag(item.proto,"cavalry") or C.has_tag(item.proto,"siege"),"Mounted and siege roster")

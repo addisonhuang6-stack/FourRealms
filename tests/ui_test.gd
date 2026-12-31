@@ -209,8 +209,16 @@ func run() -> void:
 	expect(main.hud.sight.bounds.size.x==main.Catalog.SIZE and "100.0% visible" in main.hud.sight.summary.text,"Traitor starts with a full, unobscured map")
 	main.hud.sight.close()
 	expect(main.game.traitor == 0 and main.hud.intel_button.visible and not main.hud.dispatch.visible,"Traitor role starts quietly from menu")
+	expect(main.hud.intel.visible and main.hud.forge_row.is_visible_in_tree() and main.hud.clearance.editable,"Traitor sees private orders on entry")
+	expect("2 rival keeps" in main.hud.role_goal.text and "wave 21" in main.hud.command_hint.text,"Goal and unlock are visible")
+	expect(main.hud.intel_button.text.begins_with("Traitor") and "0/2" in main.hud.intel_button.text,"Role progress on button")
+	for i in range(3):
+		var title=main.hud.forge_row.get_child(i).text
+		expect(("Truth" if i==main.game.wave_report(0).actual_size else "Lie") in title,"Every report explains its effect")
 	main.hud.intel_button.pressed.emit()
-	expect(main.hud.forge_row.is_visible_in_tree() and main.hud.clearance.editable,"Intel drawer exposes private orders")
+	expect(not main.hud.intel.visible,"Role guidance can be dismissed")
+	main.hud.intel_button.pressed.emit()
+	expect(main.hud.intel.visible,"Reopen role instructions")
 	main.hud.clearance.value = 83
 	expect(main.game.clear_percent == 83,"Use slider to change required clearance")
 	var remote: Dictionary = main.game._keep(2)
@@ -218,6 +226,7 @@ func run() -> void:
 	expect(main.bodies[remote.id].visible and main.hud.map.fog_image.get_pixel(remote.x,remote.y).a==0,"Traitor sees remote city in viewport and minimap")
 	main.hud.forge_row.get_child(2).pressed.emit()
 	expect(main.game.reported_size == 2 and not main.hud.forge_row.visible, "Send and lock the chosen estimate")
+	expect("Massive" in main.hud.report_hint.text and "Lie" in main.hud.report_hint.text,"Locked choice remains visible")
 	main.game.tick = main.game.next_wave_tick
 	main.game._spawns()
 	main.hud.refresh()
@@ -237,6 +246,8 @@ func run() -> void:
 	main._sync()
 	main.hud.refresh()
 	expect(main.hud.command_row.visible and not main.hud.volley_button.visible, "Wave 21 reveals army controls")
+	expect(main.hud.intel_button.text.begins_with("Attack") and main.Catalog.KINGDOM_NAME[main.game.kingdoms[2]] in main.hud.command_row.get_child(1).text,"Attack targets show kingdom names at wave 21")
+	expect("home guard" in main.hud.command_hint.text,"Traitor sees a target suggestion before committing")
 	main.hud.command_row.get_child(1).pressed.emit()
 	expect(main.game.army_target == 2 and main.hud.command_row.get_child(1).disabled, "Command button sets and marks the target")
 	for invader in main.game.actors:

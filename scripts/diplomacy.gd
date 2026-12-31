@@ -268,7 +268,7 @@ static func respond(g, req: Dictionary) -> void:
 	var why:=""
 	match req.kind:
 		"aid":
-			if g.traitor==b and (g.wave+req.id)%3!=0:
+			if g.traitor==b and (g.army_target==req.sender or (g.wave+req.id)%3!=0):
 				reply(g,req,"bluff")
 				return
 			var guards:=guard_pool(g,b).size()

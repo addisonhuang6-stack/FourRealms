@@ -1727,12 +1727,20 @@ func _prepare_dispatch() -> void:
 	# A computer traitor presses a weak defending garrison or stalls to rebuild.
 	if wave > 0:
 		clear_percent = 100 if _soldier_count(traitor) < 5 else (80 if _soldier_count(0) < 10 else 85)
-	# A mixture of true reports, bluffs and hidden attacks, stable across reloads.
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 7919 + wave * 127
-	if trusts_dispatch() and rng.randf() < 0.4:
-		var real := int(wave_plans[wave]["size"])
-		_traitor(traitor, {"action": "report", "size": 2 if real == 0 else 0})
+	# A small estimate delays interception. Overstating a small raid would
+	# instead tell the other kingdoms to recruit more defenders.
+	var number:=wave+1
+	var real:=int(wave_plans[wave].size)
+	if real==0 or not trusts_dispatch(): return
+	# Keep enough trust for the first directed assault and the final wave.
+	var next_strike:=Catalog.COMMAND_WAVE if number<Catalog.COMMAND_WAVE else Catalog.WAVE_COUNT
+	var recovery:=maxi(0,next_strike-number-1)*Catalog.TRUST_GAIN
+	var priority:=number==Catalog.COMMAND_WAVE or number==Catalog.WAVE_COUNT
+	if not priority and dispatch_trust-Catalog.TRUST_LOSS+recovery<Catalog.TRUST_MIN: return
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=seed_value*7919+wave*127
+	if priority or rng.randf() < (.55 if real==2 else .25):
+		_traitor(traitor,{"action":"report","size":0})
 
 func _defense_goal(seat: int) -> int:
 	var size := 1

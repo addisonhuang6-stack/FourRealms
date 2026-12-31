@@ -73,6 +73,14 @@ func letters() -> void:
 	expect(g.diplomacy.squads.has(1) and g.diplomacy.squads[1].ids.size()==3,"AI sends its actual reserves when safe")
 	g.setup(5,SEATS,1,true)
 	expect(g.diplomacy.letters.is_empty() and g.diplomacy.unread==0,"Restart clears mail")
+	var target=match_for(2)
+	target.human[2]=false
+	target.wave=23 # The first letter would normally allow a genuine response.
+	target.army_target=0
+	send(target,0,2,"aid")
+	target.tick=3
+	D.tick(target)
+	expect(target.diplomacy.squads.is_empty() and target.food[0]==400 and "pledged" in target.diplomacy.log.front(),"AI traitor promises aid without supplying its own target")
 	var old: Dictionary=g.snapshot()
 	old.version=15
 	old.erase("diplomacy")

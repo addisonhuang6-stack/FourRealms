@@ -105,7 +105,7 @@ func _fit() -> void:
 	chart.custom_minimum_size=Vector2.ONE*side
 	chart.queue_redraw()
 
-func open() -> void:
+func open(page: String="") -> void:
 	if visible or hud.modal_scrim.visible: return
 	var host=hud.host
 	pause_before=host.paused
@@ -120,7 +120,7 @@ func open() -> void:
 	_fit()
 	if host.game.traitor==0: _world()
 	else: _home()
-	envoy.open()
+	envoy.open(page)
 	_fit()
 
 func close() -> void:
@@ -264,7 +264,7 @@ func _draw_chart() -> void:
 			var at:=offset+(Vector2(envoy.marker)+Vector2.ONE*.5)*factor
 			chart.draw_arc(at,11,0,TAU,36,hud.GOLD,2.5,true)
 			chart.draw_circle(at,2.5,hud.GOLD)
-		if envoy.tab==2:
+		if envoy.tab=="summit":
 			for road in g.diplomacy.summit.get("passes",[]):
 				var at:=offset+(Vector2(road.point)+Vector2.ONE*.5)*factor
 				chart.draw_arc(at,10,0,TAU,36,hud.GOLD,2.5,true)

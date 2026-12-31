@@ -12,7 +12,9 @@ Use **Menu → Restart Match → Restart Now** for a fresh start with the same s
 
 **Shift + M** or **Sight map** above the minimap pauses play for a tactical view. The green outline marks current sight. Grey terrain is remembered and dark tiles are unexplored. The four kingdom buttons change sectors without granting vision. Click a point to move the camera there, right-click to switch between a 40×40 sector and the world, or press **Esc** to leave the camera alone. Closing the map restores the previous pause state. The traitor has full vision.
 
-**Diplomacy** is on the right side of the sight map. Use **Orders** to pick a kingdom and send a beacon, exchange sight from one tower or propose a land trade. **Letters** lists requests and replies. Close the map to let couriers and troops move. One detachment of up to three existing soldiers can reinforce another city or escort your cart. Only delivered cargo reaches the other kingdom. During wave 20, use **Summit** to vote before wave 21 departs. Three votes pass a plan. [四國外交操作指南](DIPLOMACY.md)
+**Ask for aid**, **Share sight** and **Trade** open the corresponding screen directly. Pick a kingdom, choose a location, tower or exchange, then send the offer. Close the map to let time advance. Press **Shift + M** for your **Inbox** and the **Wave 20 vote**. Three votes pass a plan. [四國外交與內鬼指南](DIPLOMACY.md)
+
+**Troops (E)** includes all land units and workers. **Shift + W** filters ranged troops and **R** filters cavalry and siege units. **Town → Building upgrades** and **V** both open the technology tree.
 
 The battlefield opens with the resource strip, wave clock, command tabs and minimap. Click a tab to open its orders. Click it again to close it. **More** contains the town overview, worker, repair and sell commands, camera shortcuts and the optional event log. Select a unit or building to show its actions along the bottom.
 
@@ -139,13 +141,13 @@ After eight seconds without a hit, surviving keeps, towers, gates, walls and cor
 
 The left-hand report appears only when the army deploys. It fades after five seconds of active play. Its size estimate can be false. There is no verification action.
 
-The traitor has live vision of the entire battlefield and minimap from the start. Open **Intel** on the right to see the next formation’s true size, send one estimate or adjust the clearance threshold. The slider locks once a recovery countdown starts. The setting carries over until changed. The opening always lasts 30 game seconds. The true formation determines the countdown length regardless of the report.
+The traitor has live vision of the entire battlefield and minimap from the start. The **Traitor** panel opens at the start. It shows the real incoming force and labels each possible report **Truth** or **Lie**. Pick one report per wave or stay silent to send the truth. Use the slider to choose when the next countdown starts. The slider locks once a recovery countdown starts. The setting carries over until changed. The opening always lasts 30 game seconds. The true formation determines the countdown length regardless of the report.
 
 Trust starts at 100. A lie costs 35 points at launch. A truthful report or silence restores 10, up to 100. Below 50, computer defenders ignore estimates. A trusted small report delays their interception and reduces recruitment urgency. Computer kingdoms also train ranged defenders, improve their economy, expand housing, move to intercept approaching columns and pay for urgent repairs.
 
 ### The final push
 
-Starting on wave 21 the surviving traitor can focus every invader, including the Tidelord and future reinforcements, on a standing rival. **NE**, **SW** and **SE** show the rival keeps and their health. Pick a new target to redirect the army. Troops regroup and march across the map toward the new target. When their target falls, they head for the weakest surviving rival. Computer traitors focus on your city.
+Starting on wave 21, click **Attack** to focus every invader, including the Tidelord and future reinforcements, on a standing rival. **NE**, **SW** and **SE** show the rival keeps and their health. Pick a new target to redirect the army. Troops regroup and march across the map toward the new target. When their target falls, they head for the weakest surviving rival. Computer traitors focus on your city. They save false reports for larger attacks and promise help without actually reinforcing their current target.
 
 Defenders can **Call volley** once enemies enter a 10-tile radius of their keep. Each living loyal ally contributes 12 damage per shot against each of the five nearest invaders in range. The archers fire every 4 seconds for 20 seconds and can be called again 45 seconds after the order. Time the volley for a dense group. With five or fewer invaders left after wave 25 starts, press **J** to cycle through their positions.
 

@@ -211,8 +211,19 @@ func test_reports() -> void:
 		defense._prepare_dispatch()
 		if defense.reported_size >= 0:
 			lies += 1
-			expect(defense.reported_size != defense.wave_report(2)["actual_size"], "AI lie changes estimate")
+			expect(defense.reported_size==0 and defense.wave_report(2)["actual_size"]>0, "AI understates a meaningful attack")
 	expect(lies > 0 and lies < 25, "AI mixes true and false information")
+	defense.wave=19
+	defense.dispatch_trust=Rules.TRUST_MIN
+	defense._prepare_dispatch()
+	expect(defense.reported_size==-1,"Preserve scarce trust before taking command")
+	defense.wave=20
+	defense._prepare_dispatch()
+	expect(defense.reported_size==0,"Understate the first directed assault")
+	defense.dispatch_trust=Rules.TRUST_MIN-1
+	defense._prepare_dispatch()
+	expect(defense.reported_size==-1,"Recover trust when reports are ignored")
+	defense.dispatch_trust=100
 	var old := defense.snapshot()
 	old["version"] = 3
 	old["tick"] = 36

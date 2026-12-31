@@ -5,7 +5,7 @@ const SECTIONS := [
 	["建設與科技", "Construction & technology", [
 		["Q   /   W", "民生建築／防禦與軍事", "Town / fortifications"],
 		["Q Q   /   W W", "再按，輪選可負擔的建築", "Cycle affordable building plans"],
-		["E   /   Shift + W   /   R", "步兵和村民／弓弩／騎兵與攻城", "Troops & workers / bows / cavalry & siege"],
+		["E   /   Shift + W   /   R", "全陸軍和村民／弓弩／騎兵與攻城", "All land units / bows / cavalry & siege"],
 		["V   /   C", "科技樹／戰爭議會", "Technology / War Council"],
 		["K   /   L", "維修／變賣，再點選建築", "Repair / sell, then click a building"],
 		["Del   /   Backspace", "拆除所選建築，4 秒內再按確認", "Dismantle selection, repeat within 4s"],
@@ -51,7 +51,7 @@ const SECTIONS := [
 		["滾輪／點小地圖|Wheel / click minimap", "縮放／快速移動鏡頭", "Zoom / jump to location"],
 		["H   /   F", "返回主堡／切換跟隨所選單位", "Home / toggle follow selected unit"],
 		["Space   /   J", "最近警報或信標／輪看最後殘敵", "Last alert or beacon / final stragglers"],
-		["Shift + M", "視野圖與外交，左鍵定位／右鍵縮放", "Sight & diplomacy · left jump, right zoom"],
+		["Shift + M", "視野圖、回信與第 20 波投票", "Sight map, inbox and wave 20 vote"],
 		["Shift + L", "顯示／隱藏地形等高線", "Toggle terrain contours"],
 		["Ctrl + F1–F4", "儲存所選己方建築或視角", "Save a friendly building or view"],
 		["Shift + F1", "前往第 1 個書籤", "Recall bookmark 1"],
