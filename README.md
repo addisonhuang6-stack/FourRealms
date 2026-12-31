@@ -227,3 +227,5 @@ python3 tools/miniatures/install.py ../troops
 Check wall breaches, threat estimates and worker-free repairs with `godot --headless --path . --script tests/breach_test.gd`. Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.
 
 Run `godot --headless --path . --script tests/diplomacy_test.gd` for requests, troop movement, vision, trade, saves and ballots. The menu suite also clicks through the diplomacy controls.
+
+The [ten-match balance report](BALANCE.md) includes the five map seeds, paired results and commands to replay either role with an automated player.
