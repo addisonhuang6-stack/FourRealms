@@ -20,9 +20,40 @@ func fresh() -> RefCounted:
 
 func _initialize() -> void:
 	test_gathering()
+	test_enclosed_house()
 	test_ranks()
 	print("WORKFORCE_TEST checks=", checks, " failed=", failed)
 	quit(1 if failed else 0)
+
+func test_enclosed_house() -> void:
+	# A worker standing in a one-cell pocket in the southeast town used to
+	# start a house with no legal work spot and freeze expansion indefinitely.
+	var g := fresh()
+	var spot := C.CORNERS[3] + Vector2i(2, 3)
+	var worker: Dictionary = g.actors.filter(func(a): return a.owner == 3 and a.proto == "peasant")[0]
+	worker.x = spot.x + .5
+	worker.y = spot.y + .5
+	g.gold[3] = 1000
+	g.silver[3] = 1000
+	var walls := []
+	for offset in [Vector2i.LEFT, Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN]:
+		var cell: Vector2i = spot + offset
+		walls.append(g._add_structure(3, "wall", cell.x, cell.y, 200, "east", -1))
+	g._update_tactical_obstacles()
+	var order := {"proto":"house", "x":spot.x, "y":spot.y}
+	expect(g.order(3, "build", order) != "", "Reject a foundation with no accessible side")
+	expect(g._structure_at(spot.x,spot.y).is_empty() and g.gold[3] == 1000 and g.silver[3] == 1000, "Rejected house does not spend resources or leave a site")
+	walls.back().hp = 0
+	g._walk_tick = -2
+	g._update_tactical_obstacles()
+	var before: int = g.pop_cap(3)
+	expect(g.order(3, "build", order) == "", "One open side is enough to start a house")
+	for second in range(35):
+		g._assign_work()
+		g.advance_movement(1)
+		g._raise_sites()
+		if g.pop_cap(3) > before: break
+	expect(g.pop_cap(3) > before, "The worker can finish the house from its open side")
 
 func test_gathering() -> void:
 	var g := fresh()

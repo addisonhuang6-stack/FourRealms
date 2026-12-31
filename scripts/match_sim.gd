@@ -2800,15 +2800,26 @@ func _peasant_reach_map(seat: int) -> Dictionary:
 	_walk_dist = _distances_from(_peasant_starts(seat), 34 if survival else Catalog.SIZE * 2)
 	return _walk_dist
 
+# Construction happens on a side of the site. A worker standing on the
+# proposed foundation still needs somewhere to stand once it becomes solid.
+func _work_edges(area: Rect2i) -> Array[Vector2i]:
+	var edges: Array[Vector2i] = []
+	for x in range(area.position.x, area.end.x):
+		edges.append(Vector2i(x, area.end.y))
+		edges.append(Vector2i(x, area.position.y - 1))
+	for y in range(area.position.y, area.end.y):
+		edges.append(Vector2i(area.end.x, y))
+		edges.append(Vector2i(area.position.x - 1, y))
+	return edges
+
 func _peasants_can_reach(seat: int, area: Rect2i) -> bool:
 	var reached := _peasant_reach_map(seat)
-	for row in range(area.position.y, area.end.y):
-		for column in range(area.position.x, area.end.x):
-			if reached.has(Vector2i(column, row)):
-				return true
-			for adjacent in _orthogonal(column, row):
-				if reached.has(adjacent):
-					return true
+	var open_edge := false
+	for cell in _work_edges(area):
+		if not _peasant_walkable(cell.x, cell.y): continue
+		if reached.has(cell): return true
+		open_edge = true
+	if not open_edge: return false
 	if survival and not reached.is_empty():
 		# Never limit a distant outpost to the cached local flood fill.
 		_update_tactical_obstacles()
@@ -3164,13 +3175,7 @@ func _job_route(actor: Dictionary, site: Dictionary, claimed: Dictionary) -> Arr
 	var start := Vector2i(actor.x, actor.y)
 	if not grid.is_in_boundsv(start): return []
 	var area := occupied_area(site)
-	var edges: Array[Vector2i] = []
-	for x in range(area.position.x, area.end.x):
-		edges.append(Vector2i(x, area.end.y))
-		edges.append(Vector2i(x, area.position.y - 1))
-	for y in range(area.position.y, area.end.y):
-		edges.append(Vector2i(area.end.x, y))
-		edges.append(Vector2i(area.position.x - 1, y))
+	var edges := _work_edges(area)
 	edges.sort_custom(func(a: Vector2i, b: Vector2i): return start.distance_squared_to(a) < start.distance_squared_to(b))
 	var opened := _open_exit(grid, start)
 	var path: Array[Vector2i] = []
