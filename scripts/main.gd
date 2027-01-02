@@ -108,7 +108,7 @@ func _process(delta: float) -> void:
 			if not onscreen.has_point(transform_to_screen * holder.position):
 				continue
 			if holder.actor or holder.hit_time > 0.0 or holder.sprite.modulate != Color.WHITE:
-				holder.advance(delta * speed)
+				holder.advance(delta * speed,delta)
 	controls.update_camera()
 	preview_accum += delta
 	if preview_accum >= .08:
@@ -150,8 +150,11 @@ func _advance_match(seconds: float) -> void:
 					target.queue_redraw()
 		for cue in game.windups:
 			var fighter:BattleSprite=bodies.get(cue.id)
-			if fighter and fighter.visible:
-				fighter.prepare(cue.aim-Battlefield.unproject(fighter.ground_target),cue.time)
+			if fighter==null:continue
+			if cue.get("cancelled",false):
+				fighter.cancel_windup()
+			elif fighter.visible:
+				fighter.prepare(cue.aim-Battlefield.unproject(fighter.ground_target),cue.time,cue.sequence)
 		if not impacts.is_empty():
 			if impacts.any(func(hit):return hit.get("owner",-1)==0):
 				var totals:=preload("res://scripts/strike_readout.gd").new()

@@ -219,7 +219,11 @@ python3 tools/architecture/install_ramparts.py ../ramparts
 
 The atlas and building cards load the same textures as the battlefield. Legacy siege roads are painted in batches by the terrain renderer so diagonal paths and bridges connect over height changes. The standalone road pieces are included for art reuse.
 
-The 38 mobile sheets cover 20 human units, a cart, ten Hell creatures and seven ships. Each has eight directions and 35 frames per direction across idle, walking, attacking, blocking, injury and death. The cart and worker keep civilian behavior. Rendering uses a larger frame for long weapons and heavy creatures. Transparent padding and mipmaps keep the silhouette stable at different zoom levels. Godot only needs the PNGs at runtime.
+The 38 mobile sheets cover 20 human units, a cart, ten Hell creatures and seven ships. All have eight directions. The 28 human, cart and ship sheets use 35 frames per direction. Each of the ten Hell sheets has 59 frames per direction, including four eight-frame attacks.
+
+Enemies rotate through a horizontal sweep, diagonal slash, overhead cleave and straight thrust. Riders use their blades, the Tidelord uses its hook and beasts use horns, wings or beaks. Casters use matching hand gestures. The fifth frame plays on a confirmed strike. Breaking contact cancels the swing without advancing the sequence. The motion changes neither damage nor reach.
+
+Idle breathing and hovering run on real time even at 4× game speed. Each soldier has an individual rhythm. A guard arriving at an occupied post settles next to its ally and can immediately respond to a new order. The cart and worker keep civilian behavior. Rendering uses a larger frame for long weapons and heavy creatures. Transparent padding and mipmaps keep the silhouette stable at different zoom levels. Godot only needs the PNGs at runtime.
 
 To regenerate them with Blender 5, Godot and Python with Pillow, use fresh output folders. The thirteen original Hell and navy models live in the ignored Godot tool directory. The renderer skips completed files when you reuse an output folder.
 

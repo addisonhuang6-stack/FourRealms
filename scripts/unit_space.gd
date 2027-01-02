@@ -91,6 +91,23 @@ func occupied(a:Dictionary,point:Vector2) -> bool:
 		if other.id!=a.id and point.distance_squared_to(Vector2(other.x,other.y))<pow(radius(a.proto)+radius(other.proto),2):return true
 	return false
 
+# A nearby ally can cover the post from either side of a hash boundary.
+# Only check for settlement after target acquisition, never during pursuit.
+func allied_post_taken(a:Dictionary,point:Vector2,arrival:=false) -> bool:
+	var k:=key(point,layer(a.proto))
+	for off in OFFSETS:
+		if not buckets.has(k+off):continue
+		for other in buckets[k+off]:
+			if other.id==a.id or other.owner<0 or other.hp<=0:continue
+			var gap:=radius(a.proto)+radius(other.proto)
+			var center:=Vector2(other.x,other.y)
+			if point.distance_squared_to(center)>=gap*gap-.0001:continue
+			if arrival:
+				if other.has("tactical_path") or other.has("return_path"):continue
+				if Vector2(a.x,a.y).distance_squared_to(center)>pow(gap+.065,2):continue
+			return true
+	return false
+
 func legal(g,a:Dictionary,start:Vector2,p:Vector2,plane:int) -> bool:
 	var cell:=Vector2i(p.floor())
 	if not Rect2i(0,0,C.SIZE,C.SIZE).has_point(cell):return false

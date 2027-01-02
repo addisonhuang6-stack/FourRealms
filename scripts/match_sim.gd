@@ -1309,6 +1309,14 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 				actor.tactical_path=path
 				actor.tactical_index=0
 				route=path
+		# A move onto a stationary friend's feet ends at body contact.
+		# Reserved muster slots and explicit targets keep their own rules.
+		if not route.is_empty() and actor.tactical_index==route.size()-1 and not actor.has("muster") and not actor.get("priority",false) and not _is_worker(actor):
+			var finish:=Vector2(route.back())+Vector2(.5,.5)
+			var here:=Vector2(actor.x,actor.y)
+			if here.distance_squared_to(finish)<3.0 and space.allied_post_taken(actor,finish,true) and _fort_between(here,finish,actor.owner).is_empty():
+				Orders.advance_leg(self,actor)
+				return
 		var valid:=_follow_route(actor, route, "tactical_index", seconds)
 		if not valid and not route.is_empty():
 			# Collision avoidance can displace a unit to another side of a
@@ -1391,6 +1399,12 @@ func _hold_ground(actor: Dictionary, seconds: float) -> void:
 		if gap <= radius and gap < nearest:
 			nearest = gap
 			spot = place
+	if nearest==INF:
+		# Let a guard wait beside an occupied post rather than circling the
+		# occupant. Resume the return automatically as soon as it opens.
+		var residual:=post.distance_squared_to(Vector2(actor.x,actor.y))
+		if residual<.000001:return
+		if residual<=1.44 and space.allied_post_taken(actor,post):return
 	if nearest < INF:
 		var reach := attack_range(actor)
 		if Vector2(float(actor["x"]), float(actor["y"])).distance_to(spot) > reach:
@@ -1653,11 +1667,12 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 		actor.cooldown=left/float(Catalog.COMBAT_HZ)
 		var prep:=Space.windup(proto)
 		if left>prep or int(actor.get("depart",0))>tick:continue
-		if survival and actor.owner>=0 and actor_sectors[1].is_empty(): continue
-		if survival and actor.owner<0 and not defended_sectors.has(_actor_sector(actor)): continue
+		if not actor.has("winding"):
+			if survival and actor.owner>=0 and actor_sectors[1].is_empty(): continue
+			if survival and actor.owner<0 and not defended_sectors.has(_actor_sector(actor)): continue
 		var target := _acquire(actor)
 		if target.is_empty():
-			actor.erase("winding")
+			if actor.erase("winding"):windups.append({"id":actor.id,"cancelled":true})
 			continue
 		var aim:=Space.impact_point(actor,target)
 		actor.facing_vector=(aim-Vector2(actor.x,actor.y)).normalized()
@@ -1666,12 +1681,13 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 		if actor.get("winding",-1)!=target.id and elapsed<=Catalog.SLICE+.00001:
 			actor.winding=target.id
 			actor.cooldown=prep*Catalog.SLICE
-			windups.append({"id":actor.id,"aim":aim,"time":actor.cooldown})
+			windups.append({"id":actor.id,"aim":aim,"time":actor.cooldown,"sequence":int(actor.get("strike_seq",0))+1})
 			continue
 		if left>0:continue
 		actor.erase("winding")
 		var amount := _damage(actor, target)
 		if amount <= 0.0:
+			windups.append({"id":actor.id,"cancelled":true})
 			continue
 		pending.append({"source":actor,"target":target,"amount":amount})
 		actor["last_attack"] = tick

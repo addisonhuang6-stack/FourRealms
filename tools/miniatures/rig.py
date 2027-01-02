@@ -149,10 +149,13 @@ def smooth(t):return t*t*(3-2*t)
 def human_clips(r,name):
  prefix='Rider.' if r.kind=='rider' else ''
  def idle(t):
-  a=math.sin(TAU*t)
-  r.loc(prefix+'Torso',z=.032*a);r.rot(prefix+'Head',z=.094*a)
-  for side in ['L','R']:r.rot(prefix+'UpperArm.'+side,x=.060*a)
-  if r.kind=='rider':r.rot('HorseNeck',x=.065*a);r.rot('Tail',z=.08*a)
+  # Fixed hips and feet. The wrist counters the shoulder to steady long spears.
+  a=.5-.5*math.cos(TAU*t)
+  r.loc(prefix+'Torso',z=.025*a);r.rot(prefix+'Head',x=-.018*a,z=.036*a)
+  for side in ['L','R']:
+   r.rot(prefix+'UpperArm.'+side,x=.021*a)
+   r.rot(prefix+'Hand.'+side,x=-.018*a)
+  if r.kind=='rider':r.rot('HorseNeck',x=.029*a);r.rot('Tail',z=.045*a)
   if r.kind=='liar':r.rot('Torso',y=.025*a);r.rot('Robe',x=.018*a)
  def walk(t):
   s=math.sin(TAU*t);c=math.cos(TAU*t)

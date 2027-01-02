@@ -172,7 +172,44 @@ func ui_test()->void:
 		await process_frame
 		var panel:Control=m.hud.dock
 		check(panel.get_global_rect().end.y<=m.hud.size.y and panel.position.y>=60,country+" crown and controls fit")
+	check_enemy_moves(m)
 	m.queue_free()
 	await process_frame
 	print("TEMPO_TEST checks=",checks," failed=",failed)
 	quit(1 if failed else 0)
+
+func check_enemy_moves(m) -> void:
+	# Drive the exact gameplay-to-sprite path, including the full-second sync.
+	var g=m.game
+	g.actors.clear()
+	g._spawn_actor(0,"silver",24.5,24.5,0)
+	var guard:Dictionary=g.actors.back()
+	guard.deployed=true
+	guard.hp=1000
+	guard.cooldown=90
+	g._spawn_actor(-1,"hell-reaver",25.3,24.5,0)
+	var rider:Dictionary=g.actors.back()
+	rider.raid_path=[]
+	rider.cooldown=0
+	g.update_fog()
+	m._sync()
+	var body=m.bodies[rider.id]
+	m._advance_match(.1)
+	check(body.winding_up,"Enemy begins a visible swing")
+	var planned:String=body.attack_motion
+	guard.x-=4
+	m._advance_match(.1)
+	check(not body.winding_up and body.clip=="idle" and guard.hp==1000,"Leaving contact cancels the pose without a hit")
+	guard.x+=4
+	var seen:={}
+	for i in 44:
+		var before:int=body.last_attack
+		m._advance_match(.1)
+		if body.last_attack!=before:
+			var move:String=body.attack_motion
+			if before==0:check(move==planned,"A missed blow preserves the attack sequence")
+			seen[move]=true
+			check(body.displayed_frame.x==body.art.clips[move][0]+4 and not body.winding_up,"Damage frame "+move)
+		body.advance(.1)
+		if body.last_attack==4:break
+	check(seen.has_all(["sweep","slash","cleave","thrust"]) and guard.hp<1000,"Four real attacks rotate through four motions")

@@ -135,6 +135,79 @@ func skirmishes(g) -> void:
 	print("10 skirmishes, melee strikes ",total,", guarded ",guards)
 	expect(guards>0,"Mixed troops can guard against frontal attacks")
 
+func settle(g) -> void:
+	g.actors.clear()
+	var post:=Vector2(24.5,24.5)
+	for proto in ["militia","silver","spear","sig-frank-rider","archer","sapper"]:
+		var guard:=unit(g,0,proto,post)
+		guard.erase("halted")
+		guard.post=post
+	for i in 40:g.advance_movement(.1)
+	var at_rest:=true
+	for i in 90:
+		g.advance_movement(.1)
+		if not g.movement_tracks.is_empty():at_rest=false
+	expect(at_rest,"A shared guard post stays still for nine seconds")
+	g.actors.clear()
+	var anchor:=unit(g,0,"militia",post)
+	var soldier:=unit(g,0,"silver",post+Vector2(3,0))
+	soldier.erase("halted")
+	var order:={"ids":[soldier.id],"cell":Vector2i(24,24)}
+	expect(g.order(0,"tactical",order)=="","Move to occupied point")
+	for i in 60:g.advance_movement(.1)
+	var gap:=Vector2(soldier.x,soldier.y).distance_to(post)
+	expect(not soldier.has("tactical_path") and gap>=.499 and gap<.57,"Stop beside an ally without circling")
+	order.cell=Vector2i(27,24)
+	expect(g.order(0,"tactical",order)=="","A new order releases the soldier")
+	for i in 60:g.advance_movement(.1)
+	expect(Vector2(soldier.x,soldier.y).is_equal_approx(post+Vector2(3,0)) and anchor.x==post.x,"Move away without dragging the other guard")
+
+func motions(body,info:Dictionary,key:String) -> void:
+	var moves:Dictionary={}
+	for seq in range(2,6):
+		body.prepare(Vector2.RIGHT,.2,seq)
+		var move:String=body.attack_motion
+		moves[move]=true
+		var start:=int(info.clips[move][0])
+		body.advance(.26)
+		expect(body.displayed_frame.x==start+3 and body.winding_up,key+" waits for contact "+move)
+		body.strike(seq,Vector2.RIGHT,.9)
+		expect(body.attack_motion==move and body.displayed_frame.x==start+4,key+" hits with "+move)
+		body.advance(.41)
+		expect(body.clip=="idle",key+" finishes "+move)
+	expect(moves.has_all(["sweep","slash","cleave","thrust"]),key+" all four motions")
+	body.prepare(Vector2.RIGHT,.2,6)
+	var pending:String=body.attack_motion
+	body.cancel_windup()
+	expect(body.clip=="idle" and body.last_attack==5,key+" interruption without impact")
+	body.prepare(Vector2.RIGHT,.2,6)
+	expect(body.attack_motion==pending,key+" same move after interrupted attempt")
+	body.cancel_windup()
+
+func breathing(body,info:Dictionary,key:String) -> void:
+	var frames:=[]
+	var locked:=true
+	var phase:float=body.idle_clock
+	var base:Vector2=body.sprite.position
+	for rate in [1.0,4.0]:
+		body.idle_clock=phase
+		var steps:=[]
+		for i in range(240):
+			body.advance(rate/30.0,1.0/30.0)
+			if body.clip!="idle" or body.sprite.position!=base:locked=false
+			steps.append(body.displayed_frame.x)
+		frames.append(steps)
+	expect(locked and frames[0]==frames[1],key+" steady idle at 1x and 4x")
+	if info.get("idle_return",false):
+		var jumps:=0
+		for i in range(1,240):
+			jumps=maxi(jumps,absi(frames[0][i]-frames[0][i-1]))
+		expect(jumps==1,key+" rises and falls without skipping a pose")
+	body.motion_track=PackedVector3Array([Vector3(.4,.2,1)])
+	var heading:int=body.direction
+	body.sample_motion(.5)
+	expect(not body.walking and heading==body.direction,key+" ignores a tiny position correction")
+
 func art() -> void:
 	var meta:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://assets/sprites/manifest.json"))
 	var main=load("res://scripts/main.gd").new()
@@ -145,12 +218,14 @@ func art() -> void:
 		keys[id]=true
 		var info:Dictionary=meta[id]
 		expect(info.clips.has_all(["idle","walk","attack","block","hit","death"]),"Six poses for "+id)
-		expect(info.get("frames",[]).size()==280 and info.size>=196,"High resolution for "+id)
+		var is_hell:=id.begins_with("hell-")
+		expect(info.get("frames",[]).size()==(472 if is_hell else 280) and info.size>=196,"High resolution for "+id)
 		var body:=Part.new()
 		body.setup({"kind":"actor","owner":0,"proto":proto,"id":1},null,info)
 		body.prepare(Vector2.RIGHT,.2)
 		body.advance(.12)
-		expect(body.clip=="attack" and body.displayed_frame.x in [14,15],"Anticipation for "+id)
+		var start:=int(info.clips[body.attack_motion][0])
+		expect(body.clip=="attack" and body.displayed_frame.x-start in [2,3],"Anticipation for "+id)
 		body.strike(1,Vector2.RIGHT,.8)
 		body.react(Vector2.LEFT,true)
 		body.advance(.11)
@@ -161,6 +236,8 @@ func art() -> void:
 		expect(body.clip=="hit","Hurt for "+id)
 		body.advance(.35)
 		expect(body.clip=="idle","Recover for "+id)
+		if is_hell:motions(body,info,id)
+		breathing(body,info,id)
 		body.free()
 	main.free()
 	expect(keys.size()==38,"All 38 movable unit types")
@@ -171,6 +248,7 @@ func _initialize() -> void:
 	g.human.fill(true)
 	for y in range(18,33):
 		for x in range(18,33):g.terrain[y][x]="grass"
+	settle(g)
 	fight(g)
 	skirmishes(g)
 	bodies(g)

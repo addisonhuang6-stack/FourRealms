@@ -6,7 +6,7 @@ const Catalog = preload("res://scripts/catalog.gd")
 # The militia idle frame spans 52 pixels at 3.815 render units per 112 pixels.
 const INFANTRY_HEIGHT := 52.0 * 3.815 / 112.0
 const TEAMS := [Color("80c6ff"), Color("e39481"), Color("e9b66f"), Color("b3c484")]
-const CLIP_TIME := {"hit": .29, "block": .36, "idle": 1.55, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
+const CLIP_TIME := {"hit": .29, "block": .36, "idle": 3.45, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
 
 var facing := -1
 var rampart_tier := -1
@@ -25,6 +25,11 @@ var clip := ""
 var displayed_frame := Vector2i(-1, -1)
 var elapsed := 0.0
 var last_attack := 0
+var attack_motion := "attack"
+var strike_offset := 0
+var winding_up := false
+var idle_period := 3.45
+var idle_clock := 0.0
 var swing_time:=.48
 var hit_time := 0.0
 var queued_reaction := ""
@@ -84,8 +89,12 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	# Preserve elite tints when hit flashes reset sprite.modulate.
 	sprite.self_modulate = Catalog.ELITE_TINT.get(proto, Color.WHITE)
 	sprite.region_enabled = true
+	# Use a stable phase per unit so a fresh rank doesn't breathe in unison.
+	var actor_id:=int(item.get("id",0))
+	strike_offset=actor_id
+	idle_period=(1.47 if Catalog.has_tag(proto,"air") else float(CLIP_TIME.idle))*(.91+.03*(actor_id%7))
+	idle_clock=idle_period*fposmod(actor_id*.61803399,1.0)
 	play("idle")
-	elapsed=fmod(float(item.get("id",0))*.417,1.55)
 	var side := float(art["size"])
 	var bounds: Array = art["bounds"][direction]
 	sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -177,20 +186,35 @@ func _place_sprite() -> void:
 	if actor and full_scale != Vector2.ZERO:
 		sprite.scale = full_scale * Vector2(1.0, crouch)
 
-func prepare(aim:Vector2, duration:float) -> void:
+func _motion_for(sequence:int) -> String:
+	# Derive the move from the simulation's count of completed blows. A
+	# cancelled wind-up, a hidden actor or a reload cannot skip a move.
+	if not art.has("strikes"):return "attack"
+	var moves:Array=art.strikes
+	return moves[posmod(strike_offset+sequence-1,moves.size())]
+
+func prepare(aim:Vector2, duration:float, sequence:=-1) -> void:
 	if not actor or dying:return
 	face_map(aim)
+	attack_motion=_motion_for(sequence if sequence>0 else last_attack+1)
+	winding_up=true
+	impact_hold=0
 	swing_time=duration*2.0
 	clip="attack"
 	elapsed=0
 	_update_frame()
+
+func cancel_windup() -> void:
+	if not winding_up:return
+	winding_up=false
+	if not dying:play("walk" if walking else "idle")
 
 func react(aim:Vector2, guarded:bool) -> void:
 	if not actor or dying:return
 	var action:="block" if guarded else "hit"
 	if not art.clips.has(action):return
 	# Simultaneous blows must show the weapon making contact before recoil.
-	if clip=="attack" and (elapsed<swing_time*.5 or impact_hold>0):
+	if clip=="attack" and (winding_up or impact_hold>0):
 		if queued_reaction!="block":
 			queued_reaction=action
 			reaction_aim=aim
@@ -203,7 +227,9 @@ func react(aim:Vector2, guarded:bool) -> void:
 		_update_frame()
 
 func strike(sequence:int,aim:Vector2,interval:float)->void:
-	if not actor or sequence<=last_attack:return
+	if not actor or dying or sequence<=last_attack:return
+	winding_up=false
+	attack_motion=_motion_for(sequence)
 	last_attack=sequence
 	face_map(aim)
 	swing_time=clampf(interval * .65, .32, .72)
@@ -227,15 +253,18 @@ func sample_motion(progress: float) -> void:
 		if progress < point.z:
 			position = from.lerp(to, (progress - start_time) / (point.z - start_time))
 			var along := preload("res://scripts/battlefield_2d.gd").unproject(to - from)
-			walking = along.length_squared()>.000025
+			# Subpixel crowd corrections must not retrigger a stride or pivot.
+			walking = along.length_squared()>.000625
 			if walking and clip not in ["attack","block","hit"]: face_map(along.normalized())
 			return
 		from = to
 		start_time = point.z
 	position = ground_target
 
-func advance(delta: float) -> void:
+func advance(delta: float, real_delta:float=-1.0) -> void:
 	if delta <= 0: return
+	if actor and clip=="idle":
+		idle_clock=fposmod(idle_clock+(real_delta if real_delta>=0 else delta),idle_period)
 	elapsed += delta
 	if dying:
 		apply_death(elapsed)
@@ -244,11 +273,11 @@ func advance(delta: float) -> void:
 		hit_time = maxf(0.0, hit_time - delta)
 		sprite.modulate = (Color(1.12,1.13,1.19) if clip=="block" else Color(1.2,.84,.76)) if hit_time > 0.0 else Color.WHITE
 	impact_hold=maxf(0.0,impact_hold-delta)
-	if actor and not queued_reaction.is_empty() and impact_hold<=0 and (clip!="attack" or elapsed>=swing_time*.5):
+	if actor and not queued_reaction.is_empty() and impact_hold<=0 and not winding_up:
 		var guarded:=queued_reaction=="block"
 		queued_reaction=""
 		react(reaction_aim,guarded)
-	var busy:bool=(clip=="attack" and elapsed<swing_time) or (clip in ["hit","block"] and elapsed<CLIP_TIME[clip])
+	var busy:bool=(clip=="attack" and (winding_up or elapsed<swing_time)) or (clip in ["hit","block"] and elapsed<CLIP_TIME[clip])
 	if actor and not busy:
 		if farming and not walking and art.has("clips") and art["clips"].has("work"):
 			play("work")
@@ -264,11 +293,22 @@ func apply_death(time: float) -> void:
 
 func _update_frame() -> void:
 	if not actor: return
-	var section: Array = art["clips"][clip]
+	var section: Array = art["clips"][attack_motion if clip=="attack" else clip]
 	var frames := int(section[1])
 	var duration:=swing_time if clip=="attack" else float(CLIP_TIME[clip])
 	var step := int(elapsed / duration * frames)
 	var frame := mini(step, frames - 1) if clip in ["attack", "death", "hit", "block"] else step % frames
+	if clip=="idle":
+		var phase:=idle_clock/idle_period
+		if art.get("idle_return",false):
+			# The atlas contains one rise. Reverse it for a continuous fall.
+			var peak:=frames-1
+			frame=peak-absi(peak-roundi(phase*2*peak))
+		else:
+			frame=mini(int(phase*frames),frames-1)
+	elif clip=="attack" and winding_up:
+		# Only the confirmed strike event may show the contact frame.
+		frame=mini(frame,floori(frames*.5)-1)
 	var sheet_cell := Vector2i(int(section[0]) + frame, direction)
 	if sheet_cell == displayed_frame: return
 	displayed_frame = sheet_cell

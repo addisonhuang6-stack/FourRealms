@@ -11,8 +11,12 @@ pending={}
 for path in sorted(src.glob("*.json")):
     key=path.stem
     rec=json.loads(path.read_text())
-    assert set(rec["clips"])=={"idle","walk","attack","death","block","hit"}
-    assert len(rec["frames"])==8*rec["columns"]==280 and len(rec["bounds"])==8
+    moves=["sweep","slash","cleave","thrust"] if key.startswith("hell-") else []
+    assert rec.get("strikes",[])==moves
+    assert set(rec["clips"])=={"idle","walk","attack","death","block","hit",*moves}
+    if moves:
+        assert [rec["clips"][k] for k in moves]==[[12,8],[35,8],[43,8],[51,8]]
+    assert len(rec["frames"])==8*rec["columns"]==(472 if moves else 280) and len(rec["bounds"])==8
     with Image.open(path.with_suffix(".png")) as img:
         assert img.mode=="RGBA" and max(img.size)<=4096
         alpha=img.getchannel("A")
