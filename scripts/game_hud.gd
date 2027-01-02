@@ -1,5 +1,6 @@
 extends Control
 
+var lesson := preload("res://scripts/field_lesson.gd").new()
 var skin=preload("res://scripts/kingdom_skin.gd").new()
 var court_label: Label
 var court_emblem: TextureRect
@@ -166,6 +167,8 @@ func _ready() -> void:
 	add_child(command_panel)
 	command_panel.setup(self)
 	council.setup(self)
+	add_child(lesson)
+	lesson.setup(self)
 	apply_country("frank")
 	show_title()
 	refresh()
@@ -545,7 +548,8 @@ func activate(branch: int) -> void:
 func refresh_council(g) -> void:
 	ledger.visible = not g.survival
 	permission_box.visible = not g.survival
-	council_button.visible = g.survival
+	details_button.visible = not lesson.active
+	council_button.visible = g.survival and not lesson.active
 	abilities[0].get_parent().visible = g.survival and g.campaign.ranks.max() > 0
 	if not g.survival: return
 	var points := S.points(g)
@@ -1132,6 +1136,9 @@ func refresh_cards() -> void:
 		elif host.game.gold[seat]<cost.x or host.game.silver[seat]<cost.y:reason="Not enough resources"
 		b.text = "%s   %s\n%s" % [spec["name"], price_text, detail if reason.is_empty() else reason]
 		b.disabled = not reason.is_empty()
+		if lesson.active:
+			var allowed:bool = lesson.can_build(proto) or (lesson.course==0 and lesson.step==lesson.ARCHERS and proto=="archer")
+			b.disabled=b.disabled or not allowed
 		item["price"].text = price_text
 		item["description"].text = detail if reason.is_empty() else (("%.1fs  ·  "%cadence if cadence>0 else "")+reason)
 		item["description"].add_theme_color_override("font_color",INK if reason.is_empty() else GOLD)
@@ -1168,6 +1175,9 @@ func attack_alert(origin_wave := -1, weapon := "") -> void:
 	announce(source + "    ·    Space jumps to the fight",RED,3200)
 
 func _refresh_prompt(g) -> void:
+	if lesson.active:
+		if Time.get_ticks_msec() >= prompt_until: prompt.hide()
+		return
 	if g.survival and g.wave > announced_wave:
 		announced_wave = g.wave
 		_flash_dispatch(g)
@@ -1531,7 +1541,7 @@ func refresh() -> void:
 	secret_box.visible=not g.survival and g.traitor==0 and not g.revealed and not g.exiled[0] and not g.fallen[0]
 	if rally_button != null:
 		rally_button.visible = not g.survival
-	for b in diplomacy_buttons.values(): b.visible=g.survival
+	for b in diplomacy_buttons.values(): b.visible=g.survival and (not lesson.active or lesson.course>=2)
 	if tab_buttons.has("navy"):
 		tab_buttons["navy"].visible = not g.survival
 		if g.survival and current_tab == "navy":
@@ -1539,6 +1549,11 @@ func refresh() -> void:
 	for key in secret_buttons:
 		var remain = maxi(0,int(g.cooldowns.get("0:"+key,0))-int(g.tick));secret_buttons[key].disabled=remain>0
 		secret_buttons[key].tooltip_text="Cooldown %d sec"%remain if remain>0 else "The target uses the direction chosen above. Crack uses the wall selected on the map."
+	if lesson.active:
+		staffing.hide()
+		gate_dial.hide()
+		if lesson.course!=0 or lesson.step!=lesson.DEFEND: selected_commands.hide()
+		if not host.armed_build.is_empty(): selection_label.text=lesson.instruction.text
 	refresh_cards();map.queue_redraw()
 	if g.winner!="" and not host.result_shown:
 		host.result_shown=true;show_result()
@@ -1558,6 +1573,15 @@ func _visible_raids(g) -> PackedStringArray:
 	return labels
 
 func refresh_survival(g: RefCounted) -> void:
+	if lesson.active:
+		time_label.text = lesson.caption.text
+		wave_label.text = _elapsed(g.tick)
+		wave_label.tooltip_text = lesson.title.text
+		shield_bar.max_value = lesson.total
+		shield_bar.value = lesson.step
+		objective_label.text = lesson.title.text
+		economy_label.text = lesson.words("練習期間免軍餉", "No upkeep during training")
+		return
 	var progress := 0 if g.wave_start_count == 0 else floori(100.0*g.wave_cleared()/g.wave_start_count)
 	shield_bar.max_value = 100
 	shield_bar.value = progress
@@ -1662,6 +1686,7 @@ func clear_overlay(next_page := "result") -> void:
 	_overlay_changed()
 
 func show_title() -> void:
+	lesson.stop()
 	clear_overlay("title")
 	FrontMenu.title(self)
 
@@ -1670,6 +1695,7 @@ func show_help() -> void:
 	FrontMenu.help(self)
 
 func reset_match() -> void:
+	lesson.stop()
 	if sight.visible: sight.close()
 	prompt.hide()
 	prompt_until = 0
@@ -1698,6 +1724,7 @@ func enter_match() -> void:
 	overlay.hide()
 	host.paused = false
 	refresh()
+	if lesson.active: return
 	if host.game.survival and host.game.traitor==0:
 		if not intel.visible: toggle_drawer(intel)
 		prompt.hide()
@@ -1705,7 +1732,8 @@ func enter_match() -> void:
 
 func menu_back() -> void:
 	match page:
-		"setup","help": show_title()
+		"training_end": show_title()
+		"setup","help","lessons": show_title()
 		"restart","leave": _pause_menu()
 		"pause":
 			overlay.hide()
@@ -1729,6 +1757,7 @@ static func _elapsed(seconds: int) -> String:
 	return "%02d:%02d" % [seconds/60, seconds%60]
 
 func show_start() -> void:
+	lesson.stop()
 	clear_overlay("setup")
 	apply_country("frank")
 	overlay_box.add_child(label("New Game",30,GOLD))
@@ -1808,6 +1837,9 @@ func show_start() -> void:
 		actions.add_child(item)
 
 func show_menu() -> void:
+	if lesson.active:
+		lesson.pause_menu()
+		return
 	if not host.game.winner.is_empty():
 		show_result()
 		return
@@ -1861,6 +1893,9 @@ func _pause_menu() -> void:
 	overlay_box.add_child(wrapped_label("Rotate gates with , and . · Select a structure to dismantle it. From wave 5, build a district in Town." if host.game.survival else "Defend stays in place. March pushes along your trunk road toward the center. Select your own soldiers to order them alone.",14,MUTED))
 
 func show_result() -> void:
+	if lesson.active:
+		lesson.finish(false)
+		return
 	if host.game.survival:
 		clear_overlay()
 		var insider: bool = host.game.traitor == 0

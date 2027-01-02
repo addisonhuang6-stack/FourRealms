@@ -18,6 +18,7 @@ var scroller:=ScrollContainer.new()
 var content:=VBoxContainer.new()
 var tabs: Dictionary={}
 var status: Label
+var training_line:Label
 var marker:=Vector2i(-1,-1)
 var tower_point:=Vector2i(-1,-1)
 
@@ -27,6 +28,9 @@ func setup(chart) -> void:
 	custom_minimum_size.x=340
 	add_theme_constant_override("separation",9)
 	add_child(hud.label("Diplomacy",30))
+	training_line=hud.wrapped_label("",16,hud.GOLD)
+	training_line.hide()
+	add_child(training_line)
 	for group in [["aid","link","trade"],["inbox","summit"]]:
 		var strip:=HBoxContainer.new()
 		add_child(strip)
@@ -271,6 +275,11 @@ func detachment() -> void:
 	line("Returning home" if squad.returning else ("Guarding your cart" if squad.escort>=0 else "Sent to "+str(squad.goal)))
 	if not squad.returning: button(content,"Recall troops",issue.bind({"action":"recall"}))
 
+func _locate(at:Vector2i,kind:String) -> void:
+	board._region(at)
+	if hud.lesson.active and hud.lesson.exercise:
+		hud.lesson.exercise.viewed=kind
+
 func cart_orders() -> void:
 	var route:=T.route_for(g,0)
 	section("Trading with "+D.name_of(g,route.parties[1] if route.parties[0]==0 else route.parties[0]))
@@ -280,7 +289,7 @@ func cart_orders() -> void:
 		return
 	var f: Dictionary=cart.freight
 	line("%d %s · %d HP · %s" % [f.amount,f.cargo,cart.hp,"Blocked" if f.blocked else ("Returning" if f.returning else "Outbound")])
-	button(content,"Find cart",board._region.bind(Vector2i(cart.x,cart.y)))
+	button(content,"Find cart",_locate.bind(Vector2i(cart.x,cart.y),"cart"))
 	var opts:=row()
 	button(opts,"Escort",issue.bind({"action":"escort"})).disabled=g.diplomacy.squads.has(0)
 	button(opts,"Cancel" if picking=="via" else "Reroute",choose.bind("via"))
@@ -294,7 +303,7 @@ func shared_sight() -> void:
 		section("Sharing sight with "+D.name_of(g,ally))
 		var tower:=D.Orders.find(g,link.towers[ally])
 		var options:=row()
-		if not tower.is_empty(): button(options,"View tower",board._region.bind(Vector2i(tower.x,tower.y)))
+		if not tower.is_empty(): button(options,"View tower",_locate.bind(Vector2i(tower.x,tower.y),"tower"))
 		button(options,"Stop sharing",issue.bind({"action":"unlink","other":ally}))
 
 func reply_button(parent, req: Dictionary, title: String, answer: String, tower: int=-1) -> void:

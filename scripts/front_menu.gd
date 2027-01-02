@@ -68,7 +68,8 @@ static func title(ui) -> void:
 	var resume := _action(ui,"Continue Last Save",ui.host.load_game)
 	resume.disabled = not FileAccess.file_exists("user://quick_save.dat")
 	if resume.disabled: resume.tooltip_text = "Save a match with F5 to continue here."
-	for item in [first,resume,_action(ui,"How to Play",ui.show_help),_action(ui,"Shortcuts    F1",ui.open_commands),_action(ui,"Field Atlas",ui.show_atlas),_action(ui,"Quit",ui.get_tree().quit)]:
+	var lesson := _action(ui,"Tutorial   ·   新手教學",ui.lesson.choose)
+	for item in [first,lesson,resume,_action(ui,"How to Play",ui.show_help),_action(ui,"Shortcuts    F1",ui.open_commands),_action(ui,"Field Atlas",ui.show_atlas),_action(ui,"Quit",ui.get_tree().quit)]:
 		stack.add_child(item)
 	first.grab_focus()
 

@@ -386,8 +386,30 @@ func _shown_through_fog(item: Dictionary, actor: bool) -> bool:
 
 func _sprite(key: String) -> Texture2D:
 	if not textures.has(key):
-		textures[key] = load("res://assets/sprites/" + key + ".png")
+		var path := "res://assets/sprites/" + key + ".png"
+		var imported: Texture2D = load(path)
+		textures[key] = _unit_texture(path, imported) if artwork.get(key,{}).has("frames") else imported
 	return textures[key]
+
+# An editor left open across an update can keep a 2688×896 strip
+# while the running game reads packed rectangles from the new manifest.
+# Check the PNG header once per sheet. Exported games use imported data.
+func _unit_texture(path: String, imported: Texture2D) -> Texture2D:
+	if not FileAccess.file_exists(path): return imported
+	var file := FileAccess.open(path, FileAccess.READ)
+	if not file or file.get_length()<24: return imported
+	file.big_endian = true
+	file.seek(16)
+	var expected := Vector2i(file.get_32(),file.get_32())
+	if imported and Vector2i(imported.get_size())==expected: return imported
+	file.seek(0)
+	var source := Image.new()
+	if source.load_png_from_buffer(file.get_buffer(file.get_length())) != OK:
+		push_error("Cannot read unit sheet: "+path)
+		return imported
+	source.fix_alpha_edges()
+	source.generate_mipmaps()
+	return ImageTexture.create_from_image(source)
 
 func _sync(simulation_step: bool = false) -> void:
 	var alive := {}
@@ -790,6 +812,8 @@ func _order_at(screen: Vector2) -> void:
 	var cell := ground_cell(screen)
 	var target_id := _entity_at(screen)
 	var target := entity(target_id)
+	if hud.lesson.active and workers_selected() and hud.lesson.on_farm(cell):
+		target = game._structure_at(cell.x,cell.y)
 	if workers_selected():
 		if target.get("kind") != "structure": target = game._structure_at(cell.x, cell.y)
 		if not target.is_empty():
@@ -801,14 +825,16 @@ func _order_at(screen: Vector2) -> void:
 		cell = Vector2i(floori(float(target["x"])), floori(float(target["y"])))
 	else:
 		target_id = -1
+	if hud.lesson.active and hud.lesson.course==0 and hud.lesson.step==hud.lesson.MOVE and cell.distance_squared_to(hud.lesson.POST)<=1: cell=hud.lesson.POST
 	issue("tactical", {"ids":selected_units,"cell":cell,"target":target_id,"mode":"focus" if target_id>=0 else "move"}, "Focus target" if target_id>=0 else "Moving to post · Ctrl + Shift + click for attack-move")
 
 func issue(kind: String, payload: Dictionary, success: String) -> void:
 	if view_seat!=0:
 		hud.notify("You are watching another kingdom. Press H to return to yours.",true);return
 	var reason =str(game.order(0,kind,payload))
+	if hud.lesson.active and reason.is_empty(): hud.lesson.accepted(kind,payload)
 	_show_new_roads()
-	hud.notify(success if reason=="" else reason,reason!="")
+	if not hud.lesson.active or not reason.is_empty(): hud.notify(success if reason=="" else reason,reason!="")
 	if kind=="tactical":controls.queue_redraw()
 	_sync();hud.refresh()
 
@@ -840,13 +866,16 @@ func set_gate_face(face: int) -> void:
 		issue("rotate_gate",{"id":selected_id,"facing":face},"Gate faces "+Town.FACES[face])
 
 func arm_build(proto: String) -> void:
+	if hud.lesson.active and not hud.lesson.can_build(proto):
+		hud.lesson.remind()
+		return
 	controls.leave_mode()
 	if view_seat!=0:return
 	if proto != armed_build: cancel_build()
 	armed_build=proto;preview_key.clear()
 	_show_range()
 	hud.refresh()
-	hud.notify("Click for one wall, or drag a line. A bend places a corner. Right-click cancels." if proto == "wall" else "Place %s on a green tile. Right-click cancels."%Catalog.BUILDINGS[proto]["name"])
+	if not hud.lesson.active: hud.notify("Click for one wall, or drag a line. A bend places a corner. Right-click cancels." if proto == "wall" else "Place %s on a green tile. Right-click cancels."%Catalog.BUILDINGS[proto]["name"])
 	_update_preview();hud.refresh_cards()
 
 func train_unit(proto: String) -> void:
@@ -856,6 +885,12 @@ func place_build(screen: Vector2, repeat_plan := false) -> void:
 	var cell =ground_cell(screen)
 	var proto =armed_build
 	if proto=="":return
+	if hud.lesson.active:
+		if not hud.lesson.on_plot(cell):
+			hud.lesson.remind()
+			return
+		cell=hud.lesson.plot()
+		repeat_plan=false
 	if not game.explored(cell.x, cell.y):
 		hud.notify("You have not scouted that ground.", true)
 		return
@@ -941,6 +976,7 @@ func _clear_build_sites() -> void:
 		node.queue_free()
 
 func _update_build_sites() -> void:
+	if hud.lesson.active: return
 	var spec: Dictionary=Catalog.BUILDINGS[armed_build]
 	var state := [armed_build,game.structures.size(),game.gold[0]>=spec.gold and game.silver[0]>=spec.silver,game.fog_serial]
 	if state == build_sites_key: return
@@ -982,6 +1018,8 @@ func _update_preview() -> void:
 	if armed_build.is_empty() or hud.overlay.visible: return
 	_update_build_sites()
 	var cell := ground_cell(get_viewport().get_mouse_position())
+	if hud.lesson.active:
+		cell = hud.lesson.plot() if hud.lesson.on_plot(cell) else Vector2i(-1,-1)
 	var plan: Array[Dictionary] = []
 	var next_key := [armed_build, cell, gate_face, game.tech_tier[0]]
 	var area := Rect2i()
@@ -1051,12 +1089,18 @@ func _update_preview() -> void:
 			hud.build_preview += " · Elev. %d · +%.2f sight" % [level, level * Catalog.SIGHT_PER_LEVEL]
 
 func save_game() -> void:
+	if hud.lesson.active:
+		hud.notify(hud.lesson.words("教學獨立進行，請回主選單讀取正式存檔。","Practice is separate. Load your save from the title screen."))
+		return
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.WRITE)
 	if file==null:hud.notify("Save failed: the file could not be written.",true);return
 	file.store_var({"game":game.snapshot(),"controls":controls.snapshot(),"camera_2d":camera.position,"zoom_2d":camera.zoom.x,"speed":speed,"movement_phase":movement_phase})
 	hud.notify("Match saved.")
 
 func load_game() -> void:
+	if hud.lesson.active:
+		hud.notify(hud.lesson.words("教學獨立進行，請回主選單讀取正式存檔。","Practice is separate. Load your save from the title screen."))
+		return
 	if not FileAccess.file_exists("user://quick_save.dat"):hud.notify("There is no save yet.",true);return
 	var file =FileAccess.open("user://quick_save.dat",FileAccess.READ)
 	if file == null:
@@ -1111,6 +1155,9 @@ func clear_match_visuals() -> void:
 		world.queue_free()
 
 func restart_match() -> void:
+	if hud.lesson.active:
+		hud.lesson.start()
+		return
 	_start_world(game.seed_value, game.kingdoms.duplicate(), game.traitor, game.survival)
 	hud.enter_match()
 

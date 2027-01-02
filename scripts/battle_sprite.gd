@@ -30,6 +30,9 @@ var strike_offset := 0
 var winding_up := false
 var idle_period := 3.45
 var idle_clock := 0.0
+var idle_shift := Vector2.ZERO
+var blend_idle := false
+static var idle_material: ShaderMaterial
 var swing_time:=.48
 var hit_time := 0.0
 var queued_reaction := ""
@@ -94,6 +97,12 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	strike_offset=actor_id
 	idle_period=(1.47 if Catalog.has_tag(proto,"air") else float(CLIP_TIME.idle))*(.91+.03*(actor_id%7))
 	idle_clock=idle_period*fposmod(actor_id*.61803399,1.0)
+	# Wings still need the complete downstroke. Stationary ground units
+	# and moored ships use one stable, blended draw instead of repacking.
+	blend_idle = art.has("frames") and not Catalog.has_tag(proto, "air")
+	if blend_idle and idle_material==null:
+		idle_material=ShaderMaterial.new()
+		idle_material.shader=preload("res://scripts/idle_breath.gdshader")
 	play("idle")
 	var side := float(art["size"])
 	var bounds: Array = art["bounds"][direction]
@@ -291,10 +300,39 @@ func apply_death(time: float) -> void:
 	if actor: _update_frame()
 	sprite.modulate.a = 1.0 - clampf(elapsed / float(CLIP_TIME["death"]), 0.0, 1.0)
 
+func _idle_pose(frames: int, start: int) -> void:
+	var cell := Vector2i(start, direction)
+	if cell != displayed_frame or sprite.material != idle_material:
+		displayed_frame = cell
+		var first := direction * int(art.columns) + start
+		var a: Array = art.frames[first]
+		var b: Array = art.frames[first + frames - 1]
+		# Crop offsets differ between atlas cells. Map both onto the same
+		# untrimmed canvas and include the union of their silhouettes.
+		var origin := Vector2(a[4], a[5])
+		var other := Vector2(b[4], b[5])
+		var lo := origin.min(other) - Vector2.ONE * 2
+		var hi := (origin + Vector2(a[2], a[3])).max(other + Vector2(b[2], b[3])) + Vector2.ONE * 2
+		var rest := Vector2(a[0], a[1]) - origin
+		var inhale := Vector2(b[0], b[1]) - other
+		sprite.centered = false
+		sprite.region_filter_clip_enabled = true
+		sprite.offset = lo - Vector2.ONE * float(art.size) * .5
+		sprite.region_rect = Rect2(rest + lo, hi - lo)
+		sprite.material = idle_material
+		if sprite.texture:
+			idle_shift = (inhale - rest) / sprite.texture.get_size()
+	var amount := .32 * (1.0 - cos(TAU * idle_clock / idle_period))
+	sprite.set_instance_shader_parameter("breath", Vector3(idle_shift.x, idle_shift.y, amount))
+
 func _update_frame() -> void:
 	if not actor: return
 	var section: Array = art["clips"][attack_motion if clip=="attack" else clip]
 	var frames := int(section[1])
+	if blend_idle and clip=="idle":
+		_idle_pose(frames, int(section[0]))
+		return
+	if sprite.material != null: sprite.material = null
 	var duration:=swing_time if clip=="attack" else float(CLIP_TIME[clip])
 	var step := int(elapsed / duration * frames)
 	var frame := mini(step, frames - 1) if clip in ["attack", "death", "hit", "block"] else step % frames

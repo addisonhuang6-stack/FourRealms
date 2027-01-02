@@ -198,7 +198,25 @@ func breathing(body,info:Dictionary,key:String) -> void:
 			steps.append(body.displayed_frame.x)
 		frames.append(steps)
 	expect(locked and frames[0]==frames[1],key+" steady idle at 1x and 4x")
-	if info.get("idle_return",false):
+	if body.blend_idle:
+		var box: Rect2 = body.sprite.region_rect
+		var origin: Vector2 = body.sprite.offset
+		var old: Vector3 = body.sprite.get_instance_shader_parameter("breath")
+		var low := old.z
+		var high := old.z
+		var stable := true
+		for i in range(240):
+			body.advance(4.0/30.0,1.0/30.0)
+			var param: Vector3 = body.sprite.get_instance_shader_parameter("breath")
+			stable = stable and body.sprite.region_rect == box and body.sprite.offset == origin and absf(param.z - old.z) < .025
+			low = minf(low,param.z)
+			high = maxf(high,param.z)
+			old = param
+		expect(stable and high - low > .6,key+" keeps a registered pose with smooth breathing")
+		body.play("walk")
+		expect(body.sprite.material == null,key+" clears idle blending for action clips")
+		body.play("idle")
+	elif info.get("idle_return",false):
 		var jumps:=0
 		for i in range(1,240):
 			jumps=maxi(jumps,absi(frames[0][i]-frames[0][i-1]))
@@ -211,12 +229,26 @@ func breathing(body,info:Dictionary,key:String) -> void:
 func art() -> void:
 	var meta:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://assets/sprites/manifest.json"))
 	var main=load("res://scripts/main.gd").new()
+	main.artwork=meta
 	var keys:={}
+	# A live editor can retain one of the old 24x8 strips even after the
+	# source PNG and the packed-frame table have been updated together.
+	var old_strip := ImageTexture.create_from_image(Image.create(2688,896,false,Image.FORMAT_RGBA8))
 	for proto in C.UNITS:
 		var id:String=main._unit_key(proto)
 		expect(not keys.has(id),"Independent sheet for "+id)
 		keys[id]=true
 		var info:Dictionary=meta[id]
+		var path: String="res://assets/sprites/"+id+".png"
+		var tex: Texture2D=main._sprite(id)
+		var dim: Vector2=tex.get_size()
+		var fits := true
+		for f in info.frames:
+			if f[0]+f[2]+8>dim.x or f[1]+f[3]+8>dim.y: fits=false
+		expect(fits and main._unit_texture(path,tex)==tex,"Packed cuts fit "+id)
+		if id in ["common-militia","sig-frank-knight","peasant","trade-cart"]:
+			var fallback:Texture2D=main._unit_texture(path,old_strip if id!="trade-cart" else null)
+			expect(fallback!=old_strip and fallback.get_size()==dim,"Recover stale or absent cache for "+id)
 		expect(info.clips.has_all(["idle","walk","attack","block","hit","death"]),"Six poses for "+id)
 		var is_hell:=id.begins_with("hell-")
 		expect(info.get("frames",[]).size()==(472 if is_hell else 280) and info.size>=196,"High resolution for "+id)

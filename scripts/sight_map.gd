@@ -13,6 +13,7 @@ var envoy:=preload("res://scripts/diplomacy_panel.gd").new()
 var plate := PanelContainer.new()
 var chart := Control.new()
 var world_button: Button
+var close_button: Button
 var home_button: Button
 var readout: Label
 var summary: Label
@@ -95,7 +96,8 @@ func setup(ui) -> void:
 	readout=hud.label("",15,hud.GOLD)
 	rail.add_child(readout)
 	rail.add_child(hud.label("Left click     Jump to location\nRight click   Zoom in or out",15,hud.MUTED))
-	rail.add_child(hud.button("Close     Shift + M  /  Esc",close))
+	close_button=hud.button("Close     Shift + M  /  Esc",close)
+	rail.add_child(close_button)
 	body.add_child(envoy)
 	envoy.setup(self)
 	resized.connect(_fit)

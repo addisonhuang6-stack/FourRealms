@@ -13,6 +13,9 @@ var diplomacy: Dictionary = D.fresh()
 # Remainders are sixtieths of a resource and tenths of refined silver.
 var production_credit := [Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO,Vector3i.ZERO]
 var refining_credit := [0,0,0,0]
+# Set only on a disposable practice world. Production, work crews,
+# movement, damage and combat still use the ordinary match simulation.
+var practice_order := Callable()
 var tick := 0
 var seed_value := 3
 var kingdoms: Array[String] = ["frank", "byzantine", "arab", "ming"]
@@ -189,6 +192,9 @@ func order(seat: int, kind: String, payload: Dictionary) -> String:
 		return "This match is already over"
 	if seat < 0 or seat > 3:
 		return "That seat does not exist"
+	if practice_order.is_valid():
+		var reason: String = practice_order.call(kind, payload)
+		if not reason.is_empty(): return reason
 	return _run_order(seat, kind, payload)
 
 func step(movement_seconds: float = 1.0) -> void:
@@ -203,14 +209,16 @@ func step(movement_seconds: float = 1.0) -> void:
 			advance_slice(false)
 		movement_seconds=Catalog.SLICE
 	tick += 1
-	if survival: Strategy.tick(self)
-	_ai()
+	var practice := practice_order.is_valid()
+	if not practice:
+		if survival: Strategy.tick(self)
+		_ai()
 	if not survival:
 		_open_council()
 	if survival and tick%Catalog.HARVEST_EVERY==0:
 		_income(Catalog.HARVEST_EVERY)
 	_caravans()
-	if tick % Catalog.UPKEEP_EVERY == 0:
+	if not practice and tick % Catalog.UPKEEP_EVERY == 0:
 		if not survival: _income()
 		_upkeep()
 	_assign_work()
@@ -219,9 +227,12 @@ func step(movement_seconds: float = 1.0) -> void:
 	Orders.repair_tick(self)
 	update_fog()
 	_combat(movement_seconds,true)
-	if survival: D.tick(self)
+	if survival and not practice: D.tick(self)
+	elif practice and not diplomacy.routes.is_empty():
+		D.Trade.tick(self)
+		D.update_squads(self)
 	_cleanup()
-	_spawns()
+	if not practice: _spawns()
 	if not survival:
 		_shield()
 		_close_council()

@@ -2,6 +2,17 @@
 
 An angled 2.5D real-time defense game, made with Godot 4.7.2.
 
+## Interactive tutorials
+
+Choose **Tutorial · 新手教學** on the title screen. Start any lesson in Traditional Chinese or switch to English with **EN**. Gold outlines mark the next action. **Locate** recenters the camera or opens the relevant panel. The sight map pauses time. Follow the instructions inside Diplomacy and close it with **Esc** to let replies and deliveries arrive.
+
+- **Defend the gate** teaches worker assignment, harvests, mines, housing, arrow towers, archers and formation orders. Seven attackers approach the east gate once the archers arrive.
+- **Traitor** starts during wave 20. Read an aid request with full vision, bluff, understate the wave, move the clearance slider to 80% and redirect the first wave-21 formation.
+- **Caravans** covers offering a trade, locating a wagon, dispatching an escort and collecting cargo. **Skip journey** advances the carts along their actual routes.
+- **Diplomacy** covers requesting food assistance, exchanging tower vision and voting on the wave-20 defense plan.
+
+Lessons use a fixed Frankish town on seed 3, scripted situations and no regular waves or upkeep. Use the lesson menu to restart or switch lessons. Practice does not write or load campaign saves. A normal **New Game** restores the full rules.
+
 ## Start
 
 Unzip the game. In Godot Project Manager choose **Import**, select the unpacked `four-realms/project.godot`, and press **F5**. Select **New Game**, then choose your role, kingdom, map seed and speed. **How to Play** explains the opening. The default is 1.5×. Survival has no time limit. The wave clock shows elapsed game time. You can switch between 1×, 1.5×, 2× and 4× during a match.
@@ -223,7 +234,7 @@ The 38 mobile sheets cover 20 human units, a cart, ten Hell creatures and seven 
 
 Enemies rotate through a horizontal sweep, diagonal slash, overhead cleave and straight thrust. Riders use their blades, the Tidelord uses its hook and beasts use horns, wings or beaks. Casters use matching hand gestures. The fifth frame plays on a confirmed strike. Breaking contact cancels the swing without advancing the sequence. The motion changes neither damage nor reach.
 
-Idle breathing and hovering run on real time even at 4× game speed. Each soldier has an individual rhythm. A guard arriving at an occupied post settles next to its ally and can immediately respond to a new order. The cart and worker keep civilian behavior. Rendering uses a larger frame for long weapons and heavy creatures. Transparent padding and mipmaps keep the silhouette stable at different zoom levels. Godot only needs the PNGs at runtime.
+Idle breathing and hovering run on real time even at 4× game speed. Ground and naval poses share a fixed sampling rectangle and interpolate two aligned poses. If a local editor import has the wrong sheet dimensions, the loader rebuilds the texture from the source PNG for that session. Each soldier has an individual rhythm. A guard arriving at an occupied post settles next to its ally and can immediately respond to a new order. The cart and worker keep civilian behavior. Rendering uses a larger frame for long weapons and heavy creatures. Transparent padding and mipmaps keep the silhouette stable at different zoom levels. Godot only needs the PNGs at runtime.
 
 To regenerate them with Blender 5, Godot and Python with Pillow, use fresh output folders. The thirteen original Hell and navy models live in the ignored Godot tool directory. The renderer skips completed files when you reuse an output folder.
 
@@ -240,3 +251,12 @@ Check wall breaches, threat estimates and worker-free repairs with `godot --head
 Run `godot --headless --path . --script tests/diplomacy_test.gd` for requests, troop movement, vision, trade, saves and ballots. The menu suite also clicks through the diplomacy controls.
 
 The [ten-match balance report](BALANCE.md) includes the five map seeds, paired results and commands to replay either role with an automated player.
+
+
+Run the interactive training checks after importing the project.
+
+```sh
+godot --headless --path . --script tests/tutorial_test.gd
+godot --headless --path . --script tests/exercises_test.gd
+godot --headless --path . --script tests/contact_test.gd
+```
