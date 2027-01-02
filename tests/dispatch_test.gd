@@ -344,6 +344,9 @@ func test_counterplay() -> void:
 	game.actors.clear()
 	game._spawn_actor(-1,"hell-ember",11.5,11.5,0)
 	var near: Dictionary = game.actors.back()
+	expect(game._acquire(near).is_empty(), "Melee cannot strike a distant keep corner")
+	near.x=11.16
+	near.y=11.16
 	expect(game._acquire(near).get("proto") == "keep", "Melee can hit the corner of a multi-tile keep")
 	game._spawn_actor(-1,"hell-ember",25.5,25.5,0)
 	var far: Dictionary = game.actors.back()

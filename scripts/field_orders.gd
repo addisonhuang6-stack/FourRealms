@@ -155,7 +155,7 @@ static func track(g, actor: Dictionary) -> void:
 		if target.kind=="structure": return
 		if not actor.has("tactical_path") and gap>=.8 and gap<=3: return
 		dest=Vector2i((point+Vector2.from_angle(actor.id*2.4)*1.6).floor())
-	elif gap<=g.attack_range(actor): return
+	elif gap<=g.contact_range(actor,target): return
 	var path: Array=actor.get("tactical_path",[])
 	if not path.is_empty() and Vector2i(path.back()).distance_squared_to(dest)<=1 and (chase or Vector2i(path.back())!=Vector2i(point)): return
 	var orders: Array=actor.get("order_queue",[])

@@ -132,11 +132,11 @@ func _initialize() -> void:
 	var worker: Dictionary = drill.actors[1]
 	var soldier_start := float(soldier["x"])
 	var worker_start := float(worker["x"])
-	# Fast attackers may have returned to their posts by the sixth second.
+	# Allow time to close, wind up and walk back to the original post.
 	var foe: Dictionary = drill.actors[2]
 	var advanced := false
 	var worker_stayed := true
-	for i in range(6):
+	for i in range(8):
 		drill.step()
 		advanced = advanced or float(soldier.x) > soldier_start + 0.4
 		worker_stayed = worker_stayed and is_equal_approx(float(worker.x), worker_start)

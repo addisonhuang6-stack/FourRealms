@@ -1,6 +1,9 @@
 extends RefCounted
 ## Authoritative match. The view only displays this state.
 
+const Space = preload("res://scripts/unit_space.gd")
+var space := Space.new()
+var windups: Array[Dictionary] = []
 const Orders = preload("res://scripts/field_orders.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 
@@ -192,6 +195,7 @@ func step(movement_seconds: float = 1.0) -> void:
 	if winner != "":
 		return
 	combat_events.clear()
+	windups.clear()
 	# Headless callers can advance a whole second. The client streams the
 	# same nine intermediate slices before calling step for the final one.
 	if is_equal_approx(movement_seconds,1.0):
@@ -1188,7 +1192,9 @@ func _move() -> void:
 	advance_movement(1.0, true)
 
 func advance_slice(reset_events:=true) -> void:
-	if reset_events: combat_events.clear()
+	if reset_events:
+		combat_events.clear()
+		windups.clear()
 	var before:=combat_events.size()
 	advance_movement(Catalog.SLICE,false,true)
 	if combat_events.size()>before: _cleanup()
@@ -1198,9 +1204,12 @@ func advance_movement(seconds: float, end_of_tick: bool = false, resolve_attacks
 	movement_tracks.clear()
 	if not winner.is_empty(): return
 	_index_combat_positions()
+	space.reset(actors)
 	for actor in actors:
 		var previous := _actor_sector(actor)
+		var start := Vector2(actor.x,actor.y)
 		_move_actor(actor, seconds)
+		space.resolve(self,actor,start)
 		if end_of_tick and actor.erase("dash_used"):
 			actor["dash"] = maxi(0, int(actor["dash"]) - 1)
 		var current := _actor_sector(actor)
@@ -1217,6 +1226,27 @@ func advance_movement(seconds: float, end_of_tick: bool = false, resolve_attacks
 	_clear_combat_index()
 	if end_of_tick:
 		_carriers()
+
+# Close the last fraction of a tile even when the target occupies a reserved
+# formation slot. Never pull a soldier through a closed gate to reach its mark.
+func _close_contact(a:Dictionary,seconds:float) -> bool:
+	if not Space.melee(a.proto) or a.get("forced_move",false) or a.get("withdraw",false):return false
+	var mark:Dictionary={}
+	if a.get("priority",false):
+		mark=Orders.find(self,a.get("tactical_target",-1))
+	else:
+		mark=_nearest_actor(a.x,a.y,1.55,a.owner)
+	if mark.is_empty():return false
+	var start:=Vector2(a.x,a.y)
+	var point:=Space.impact_point(a,mark)
+	var dist:=start.distance_to(point)
+	var contact:=contact_range(a,mark)
+	if dist>maxf(1.55,contact+.25) or dist<=contact:return false
+	if _melee_blocked(a,point,mark.id):return false
+	var stop:=point.move_toward(start,maxf(.0,contact-.045))
+	var prev:=Vector2(a.x,a.y)
+	_step_toward(a,stop,seconds,true)
+	return prev!=Vector2(a.x,a.y)
 
 func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if float(actor["hp"]) <= 0.0 or int(actor["aboard"]) != 0:
@@ -1236,6 +1266,17 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 				if target.kind == "structure" and not Catalog.has_tag(proto,"air"):
 					_spread_attackers(actor, target, seconds)
 				return
+			if _close_contact(actor,seconds): return
+			if Space.melee(proto) and not Catalog.has_tag(proto,"air"):
+				# Step to the closest exposed face instead of walking past
+				# a building whose centre is off the marching file.
+				var pos:=Vector2(actor.x,actor.y)
+				for site in _nearby(actor.x,actor.y,3.5,structure_sectors[0],structures):
+					if site.owner!=actor.lane or site.hp<=0 or site.proto in Strategy.PARAPETS:continue
+					var edge:=Space.impact_point(actor,site)
+					if pos.distance_squared_to(edge)>1.21 or _melee_blocked(actor,edge,site.id):continue
+					_step_toward(actor,edge.move_toward(pos,Space.radius(proto)),seconds,true)
+					if pos!=Vector2(actor.x,actor.y):return
 		var route: Array = actor.get("raid_path",actor.get("return_path",[]))
 		_follow_route(actor,route,"waypoint",seconds,true)
 		return
@@ -1249,8 +1290,8 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 	if actor.get("halted",false) or actor.get("deployed",false): return
 	if actor.has("priority") or actor.has("escort"): Orders.track(self,actor)
 	if actor.has("tactical_path"):
-		if not _is_worker(actor) and not actor.get("withdraw",false) and not _acquire(actor).is_empty():
-			return
+		if not _is_worker(actor) and not actor.get("withdraw",false):
+			if not _acquire(actor).is_empty() or _close_contact(actor,seconds):return
 		var route: Array = actor["tactical_path"]
 		if not route.is_empty() and actor.tactical_index<route.size():
 			var next:Vector2i=route[actor.tactical_index]
@@ -1268,7 +1309,20 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 				actor.tactical_path=path
 				actor.tactical_index=0
 				route=path
-		_follow_route(actor, route, "tactical_index", seconds)
+		var valid:=_follow_route(actor, route, "tactical_index", seconds)
+		if not valid and not route.is_empty():
+			# Collision avoidance can displace a unit to another side of a
+			# corner. Rejoin its route from the actual tile, never through a wall.
+			var grid:AStarGrid2D=tactical_grids[_tactical_profile(proto)]
+			var start:=Vector2i(actor.x,actor.y)
+			var opened:=_open_exit(grid,start)
+			var revised:=grid.get_id_path(start,route.back())
+			for cell in opened:grid.set_point_solid(cell)
+			if not revised.is_empty():
+				if revised.size()>1:revised.pop_front()
+				actor.tactical_path=revised
+				actor.tactical_index=0
+				return
 		if int(actor["tactical_index"]) >= route.size():
 			Orders.advance_leg(self,actor)
 		return
@@ -1282,6 +1336,10 @@ func _move_actor(actor: Dictionary, seconds: float) -> void:
 			_hold_ground(actor, seconds)
 		return
 	if not _acquire(actor).is_empty():
+		return
+	if not survival and shield_down and actor.owner>=0 and Space.melee(proto) and Catalog.in_inner(actor.x,actor.y):
+		var contact:=Space.impact_point(actor,hell_keep)
+		_step_toward(actor,contact.move_toward(Vector2(actor.x,actor.y),Space.radius(proto)),seconds,true)
 		return
 	_follow_route(actor, _path_for(actor), "waypoint", seconds, survival and int(actor["owner"]) < 0)
 
@@ -1319,6 +1377,7 @@ func _hold_ground(actor: Dictionary, seconds: float) -> void:
 	if not _acquire(actor).is_empty():
 		return
 	if actor.has("ground_focus"): return
+	if _close_contact(actor,seconds):return
 	if Catalog.has_tag(actor.proto,"ranged") and _by_wall(actor) and not actor.get("alert",false): return
 	var radius:=12.0 if actor.get("alert",false) else (attack_range(actor) if actor.get("posted",false) else 9.0)
 	var dest := post
@@ -1338,13 +1397,13 @@ func _hold_ground(actor: Dictionary, seconds: float) -> void:
 			dest = spot
 	_step_toward(actor, dest, seconds)
 
-func _step_toward(actor: Dictionary, dest: Vector2, seconds: float) -> void:
+func _step_toward(actor: Dictionary, dest: Vector2, seconds: float, closing:=false) -> void:
 	var position := Vector2(float(actor["x"]), float(actor["y"]))
-	if position.distance_to(dest) <= 0.2:
+	if position.distance_to(dest) <= .001:
 		return
 	var proto := str(actor["proto"])
 	var direction := dest - position
-	var probe := position + direction.normalized() * 0.45
+	var probe := position.move_toward(dest, minf(.45,_travel_speed(actor)*seconds) if closing else .45)
 	var ahead := Vector2i(floori(probe.x), floori(probe.y))
 	var factor := Catalog.move_factor(_terrain_at(ahead.x, ahead.y), proto)
 	var ground := survival and not Catalog.has_tag(proto,"air")
@@ -1418,6 +1477,15 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 			blocked = true
 			break
 		var goal := Vector2(cell) + Vector2(.5, .5)
+		# A waypoint guides the path, it does not own the tile centre. Let
+		# files skirt occupied points while keeping the final post precise.
+		if index+1<route.size() and position.distance_squared_to(goal)<.66:
+			var next_cell:Vector2i=route[index+1]
+			var cell_now:=Vector2i(position.floor())
+			var nearby:=Vector2(next_cell)+Vector2(.5,.5)
+			if cell_now==cell and not _ground_block(actor,next_cell.x,next_cell.y) and (not ground or _fort_between(position,nearby,actor.owner).is_empty()) and space.occupied(actor,goal):
+				index+=1
+				continue
 		var velocity := speed * factor * (1.8 if dashing else 1.0)
 		if velocity <= 0.0: break
 		var required := position.distance_to(goal) / velocity
@@ -1427,6 +1495,19 @@ func _follow_route(actor: Dictionary, route: Array, cursor: String, seconds: flo
 		# the waypoint is occupied. Test the actual step before committing it.
 		var probe := Vector2i(next.floor()) if ground and actor.owner < 0 else cell
 		if _ground_block(actor,probe.x,probe.y) or (ground and not _fort_between(position,next,actor.owner).is_empty()):
+			# Short weapons have to reach the face even on a long movement step.
+			if ground and actor.owner<0 and Space.melee(proto):
+				var wall:=_fort_between(position,next,actor.owner)
+				if wall.is_empty():wall=_structure_at(probe.x,probe.y)
+				if not wall.is_empty():
+					var bounds:=occupied_area(wall)
+					var edge:=position.clamp(Vector2(bounds.position),Vector2(bounds.end))
+					var gap:=position.distance_to(edge)-Space.radius(proto)
+					if gap>0:
+						var close:=position.move_toward(edge,minf(gap,velocity*(seconds-elapsed)))
+						if _fort_between(position,close,actor.owner).is_empty() and not _ground_block(actor,floori(close.x),floori(close.y)):
+							position=close
+							track.append(Vector3(position.x,position.y,1.0))
 			blocked = true
 			break
 		position = next
@@ -1513,7 +1594,9 @@ func _allied_volleys() -> void:
 		for target in targets.slice(0, Catalog.VOLLEY_TARGETS):
 			var dealt := minf(float(target.hp), damage)
 			target["hp"] = float(target["hp"]) - damage
-			combat_events.append({"from": source, "to": int(target["id"]), "amount": dealt, "volley": true})
+			combat_events.append({"from": source, "to": int(target["id"]), "amount": dealt, "volley": true, "weapon":"archer",
+				"origin":center,"impact":Vector2(target.x,target.y),"owner":seat,
+				"lethal":target.hp<=0,"hp_lost":dealt})
 			if float(target["hp"]) <= 0.0: _bounty(target, seat)
 
 func tower_stats(seat: int, cell: Vector2i) -> Dictionary:
@@ -1568,18 +1651,31 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 		# Quantize to tenths instead of subtracting floats until they drift.
 		var left:=maxi(0,roundi((float(actor.cooldown)-elapsed)*Catalog.COMBAT_HZ))
 		actor.cooldown=left/float(Catalog.COMBAT_HZ)
-		if left>0 or int(actor.get("depart",0))>tick: continue
+		var prep:=Space.windup(proto)
+		if left>prep or int(actor.get("depart",0))>tick:continue
 		if survival and actor.owner>=0 and actor_sectors[1].is_empty(): continue
 		if survival and actor.owner<0 and not defended_sectors.has(_actor_sector(actor)): continue
 		var target := _acquire(actor)
 		if target.is_empty():
+			actor.erase("winding")
 			continue
+		var aim:=Space.impact_point(actor,target)
+		actor.facing_vector=(aim-Vector2(actor.x,actor.y)).normalized()
+		# Wind-up is part of the weapon cycle. Recheck range and line of
+		# contact before release. Moving out of reach can spoil a swing.
+		if actor.get("winding",-1)!=target.id and elapsed<=Catalog.SLICE+.00001:
+			actor.winding=target.id
+			actor.cooldown=prep*Catalog.SLICE
+			windups.append({"id":actor.id,"aim":aim,"time":actor.cooldown})
+			continue
+		if left>0:continue
+		actor.erase("winding")
 		var amount := _damage(actor, target)
 		if amount <= 0.0:
 			continue
 		pending.append({"source":actor,"target":target,"amount":amount})
 		actor["last_attack"] = tick
-		actor["aim"] = Orders.center(target)
+		actor["aim"] = aim
 		actor["strike_seq"]=int(actor.get("strike_seq",0))+1
 		if survival and proto=="hell-tidelord" and actor.hp<=Catalog.UNITS[proto].hp*.5 and not actor.get("enraged",false):
 			actor["enraged"]=true
@@ -1603,8 +1699,10 @@ func _combat(elapsed:float=1.0,whole_second:=true) -> void:
 	for strike in pending:
 		var source: Dictionary=strike.source
 		var victim: Dictionary=strike.target
-		var hit:={"from":source.id,"to":victim.id,"amount":strike.amount,
-			"impact":Orders.center(victim),"origin":Orders.center(source),
+		var block:=Space.guard(source,victim,tick)
+		strike.amount=snappedf(strike.amount*(1.0-block),.01) if block>0 else strike.amount
+		var hit:={"from":source.id,"to":victim.id,"amount":strike.amount,"blocked":block>0,
+			"impact":Space.impact_point(source,victim),"origin":Orders.center(source),
 			"weapon":source.proto,"owner":source.owner}
 		if victim.owner==0:
 			hit["alarm"]=hit.impact
@@ -2165,7 +2263,12 @@ func _by_wall(actor: Dictionary) -> bool:
 			if not site.is_empty() and site.owner == actor.owner and site.built and site.hp > 0 and site.proto in Strategy.PARAPETS: return true
 	return false
 
+func contact_range(a:Dictionary,victim:Dictionary) -> float:
+	if not Space.melee(a.proto):return attack_range(a)
+	return Space.reach(a.proto)+(Space.radius(victim.proto) if victim.kind=="actor" else 0.0)
+
 func recruit_range(proto: String, owner: int) -> float:
+	if Space.melee(proto): return Space.reach(proto)
 	var reach := float(Catalog.UNITS[proto]["reach"])
 	if Catalog.has_tag(proto, "ranged"):
 		reach += 0.5 * weapon_bonus(proto, owner)
@@ -2193,7 +2296,7 @@ func _acquire(actor: Dictionary) -> Dictionary:
 			var point := Vector2(actor.x,actor.y)
 			if enemy.kind == "actor":
 				var aim := Vector2(enemy.x,enemy.y)
-				if point.distance_squared_to(aim) <= reach * reach and not _melee_blocked(actor,aim): return enemy
+				if point.distance_to(aim) <= contact_range(actor,enemy) and not _melee_blocked(actor,aim): return enemy
 			elif actor.get("priority",false):
 				var area: Rect2i = enemy.footprint
 				var aim := point.clamp(Vector2(area.position),Vector2(area.end))
@@ -2201,8 +2304,8 @@ func _acquire(actor: Dictionary) -> Dictionary:
 	if actor.get("priority",false): return {}
 	if actor.has("ground_focus"):
 		var spot:=Vector2(actor.ground_focus)+Vector2.ONE*.5
-		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner,actor)
-		if not victim.is_empty() and Vector2(actor.x,actor.y).distance_to(Vector2(victim.x,victim.y))<=reach: return victim
+		var victim:=_nearest_actor(spot.x,spot.y,1.5,actor.owner)
+		if not victim.is_empty() and Vector2(actor.x,actor.y).distance_to(Vector2(victim.x,victim.y))<=contact_range(actor,victim) and not _melee_blocked(actor,Vector2(victim.x,victim.y)): return victim
 		return {}
 	var unit_target := _nearest_actor(float(actor["x"]), float(actor["y"]), reach, int(actor["owner"]),actor)
 	if not unit_target.is_empty():
@@ -2345,9 +2448,11 @@ func _nearby(x: float, y: float, reach: float, sectors: Dictionary, fallback: Ar
 
 func _nearest_actor(x: float, y: float, reach: float, enemy_of: int, attacker: Dictionary = {}) -> Dictionary:
 	var best: Dictionary = {}
-	var best_d := reach * reach
+	var tactile:=not attacker.is_empty() and Space.melee(attacker.proto)
+	var search:=reach+Space.MAX_RADIUS if tactile else reach
+	var best_d := search * search
 	var best_order := -1
-	for other in _nearby(x, y, reach, actor_sectors[int(enemy_of >= 0)], actors):
+	for other in _nearby(x, y, search, actor_sectors[int(enemy_of >= 0)], actors):
 		if float(other["hp"]) <= 0.0 or int(other["aboard"]) != 0:
 			continue
 		if (enemy_of < 0) == (int(other["owner"]) < 0):
@@ -2356,6 +2461,7 @@ func _nearest_actor(x: float, y: float, reach: float, enemy_of: int, attacker: D
 		var dy := float(other["y"]) - y
 		var dist := dx * dx + dy * dy
 		if dist > best_d: continue
+		if tactile and dist>pow(reach+Space.radius(other.proto),2):continue
 		if _melee_blocked(attacker,Vector2(other.x,other.y)): continue
 		var order := int(actor_search_order.get(int(other["id"]), -1))
 		if dist == best_d and order < best_order: continue
@@ -2434,7 +2540,7 @@ func _fort_between(start: Vector2, end: Vector2, mover := -1) -> Dictionary:
 func _melee_blocked(actor: Dictionary, point: Vector2, target_id := -1) -> bool:
 	if not survival or actor.is_empty(): return false
 	var proto: String = actor.proto
-	if Catalog.has_tag(proto,"air") or Catalog.has_tag(proto,"ranged") or proto in ["hell-liar","sig-persian-ballista"]: return false
+	if Catalog.has_tag(proto,"air") or not Space.melee(proto): return false
 	var obstacle := _fort_between(Vector2(actor.x,actor.y),point)
 	return not obstacle.is_empty() and obstacle.id != target_id
 
@@ -3289,7 +3395,9 @@ func _stand_at(structure: Dictionary) -> Vector2:
 
 func _work_step(actor: Dictionary, seconds: float) -> void:
 	if actor.has("work_path") and not _at_job(actor):
-		if not _follow_route(actor, actor.work_path, "work_index", seconds):
+		if actor.work_index>=actor.work_path.size():
+			actor.erase("work_path")
+		elif not _follow_route(actor, actor.work_path, "work_index", seconds):
 			actor.erase("work_path")
 	actor["working"] = _at_job(actor)
 	actor["farming"] = actor.working and int(actor.get("build_id", -1)) < 0 and actor.get("work_proto", "") == "farm"

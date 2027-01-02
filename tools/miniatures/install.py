@@ -1,26 +1,35 @@
-"""Validate all rendered poses, measure picking bounds and install the atlases."""
+"""Validate the packed, directional atlases before install."""
 import sys,json,shutil
 from pathlib import Path
 from PIL import Image
+
 root=Path(__file__).resolve().parents[2]/"assets"/"sprites"
 src=Path(sys.argv[1])
 index=root/"manifest.json"
 art=json.loads(index.read_text())
-for path in sorted(src.glob('*.json')):
+pending={}
+for path in sorted(src.glob("*.json")):
     key=path.stem
     rec=json.loads(path.read_text())
-    n=rec['size']
-    rec["bounds"]=[]
+    assert set(rec["clips"])=={"idle","walk","attack","death","block","hit"}
+    assert len(rec["frames"])==8*rec["columns"]==280 and len(rec["bounds"])==8
     with Image.open(path.with_suffix(".png")) as img:
-        assert img.mode=="RGBA" and img.size==(24*n,8*n)
+        assert img.mode=="RGBA" and max(img.size)<=4096
         alpha=img.getchannel("A")
-        for i in range(8):
-            for j in range(24):
-                box=alpha.crop((j*n,i*n,(j+1)*n,(i+1)*n)).getbbox()
-                assert box and min(box[:2])>0 and max(box[2:])<n,(key,i,j,box)
-                if j==0:rec['bounds'].append(box)
+        for col,(x,y,w,h,left,top) in enumerate(rec["frames"]):
+            assert x>=8 and y>=8 and x+w+8<=img.width and y+h+8<=img.height
+            assert 0<left<left+w<rec["size"] and 0<top<top+h<rec["size"]
+            # Check a six-pixel transparent gutter for adjacent mip levels.
+            assert alpha.crop((x-6,y-6,x+w+6,y+h+6)).getbbox()==(6,6,6+w,6+h),(key,col)
+    pending[key]=rec
+    print(key,rec["size"],img.size)
+assert pending
+for key,rec in pending.items():
     art[key]=rec
-    print(key,rec["bounds"][3],round(rec["anchor"]))
-    shutil.copyfile(path.with_suffix(".png"),root/(key+".png"))
+    shutil.copyfile(src/(key+".png"),root/(key+".png"))
+    imp=root/(key+".png.import")
+    if imp.exists():
+        text=imp.read_text().replace("mipmaps/generate=false","mipmaps/generate=true")
+        if text!=imp.read_text():imp.write_text(text)
 index.write_text(json.dumps(art,separators=(",",":"))+"\n")
 

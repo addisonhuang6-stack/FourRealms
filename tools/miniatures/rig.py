@@ -139,6 +139,8 @@ def rig_unit(name):
  if name=='hell-liar':r.bone('Robe',(0,0,.10));r.kind='liar'
  elif name=='sig-persian-ballista':r.bone('Ballista',(.42,0,.72));r.bone('BallistaBow',(.42,-.48,.94),'Ballista');r.kind='ballista'
  else:r.kind='human'
+ if name=='trade-cart':
+  for side,x in [('L',-.39),('R',.39)]:r.bone('Wheel.'+side,(x,.76,.29))
  if name=='sig-ming-crossbow':r.bone('Weapon',(0,-.38,1.04),'Torso')
  r.group=lambda p,m:human_group(p,m,name,scale,offset)
  return r
@@ -148,9 +150,9 @@ def human_clips(r,name):
  prefix='Rider.' if r.kind=='rider' else ''
  def idle(t):
   a=math.sin(TAU*t)
-  r.loc(prefix+'Torso',z=.008*a);r.rot(prefix+'Head',z=.018*a)
-  for side in ['L','R']:r.rot(prefix+'UpperArm.'+side,x=.012*a)
-  if r.kind=='rider':r.rot('HorseNeck',x=.018*a);r.rot('Tail',z=.08*a)
+  r.loc(prefix+'Torso',z=.032*a);r.rot(prefix+'Head',z=.094*a)
+  for side in ['L','R']:r.rot(prefix+'UpperArm.'+side,x=.060*a)
+  if r.kind=='rider':r.rot('HorseNeck',x=.065*a);r.rot('Tail',z=.08*a)
   if r.kind=='liar':r.rot('Torso',y=.025*a);r.rot('Robe',x=.018*a)
  def walk(t):
   s=math.sin(TAU*t);c=math.cos(TAU*t)
@@ -166,8 +168,10 @@ def human_clips(r,name):
    r.loc('Hips',z=.025*(1-math.cos(TAU*2*t)));r.rot('Torso',z=.035*s)
    for side,sign in [('L',1),('R',-1)]:
     a=s*sign;r.rot('Thigh.'+side,x=.37*a);r.rot('Shin.'+side,x=-.32*max(0,-a));r.rot('Foot.'+side,x=-.08*a)
-    if name not in ['common-spear','sig-arab-spear','sig-sengoku-ashigaru']:r.rot('UpperArm.'+side,x=-.18*a)
+    if name not in ['common-spear','sig-arab-spear','sig-sengoku-ashigaru','trade-cart']:r.rot('UpperArm.'+side,x=-.18*a)
    if 'Wreck' in r.defs:r.rot('Wreck',z=.04*s)
+  if name=='trade-cart':
+   for side in ['L','R']:r.rot('Wheel.'+side,x=TAU*t)
  def attack(t):
   a=math.sin(math.pi*t)**2;wind=math.sin(TAU*t)
   bowuser=name in ['common-archer','common-warden','sig-ming-crossbow']
@@ -182,20 +186,54 @@ def human_clips(r,name):
    recoil=math.exp(-((t-.62)/.10)**2);r.loc('BallistaBow',y=.09*recoil);r.scale('BallistaBow',x=1-.08*a)
   elif name in ['hell-liar','sig-byzantine-fire']:
    r.rot(prefix+'UpperArm.R',x=-.48*a);r.rot(prefix+'Forearm.R',x=-.26*a);r.rot(prefix+'Head',x=.06*a)
-  elif pole:
-   r.rot(prefix+'Hand.R',x=1.34*a);r.loc(prefix+'Torso',y=-.10*a);r.loc(prefix+'UpperArm.R',y=-.16*a);r.loc(prefix+'UpperArm.L',y=-.16*a)
-   r.rot(prefix+'Torso',x=-.05*a)
+  elif pole or name=='sig-byzantine-guard':
+   # Lower the shaft from the shoulder and extend along the facing axis.
+   lower=smooth(min(1,t/.42))*smooth(min(1,(1-t)/.29))
+   jab=math.exp(-((t-.56)/.16)**2)
+   r.rot(prefix+'Hand.R',x=(0 if name=='sig-arab-lancer' else 1.49)*lower)
+   r.loc(prefix+'Torso',y=.085*lower-.24*jab,z=-.055*jab)
+   r.loc(prefix+'UpperArm.R',x=-.13*lower,y=-.22*jab,z=.09*lower)
+   if name!='sig-byzantine-guard':
+    r.loc(prefix+'UpperArm.L',x=.29*lower,y=-.22*lower-.19*jab,z=.09*lower)
+   r.rot(prefix+'Torso',x=-.10*jab,z=-.14*lower+.29*jab)
   else:
-   r.rot(prefix+'UpperArm.R',x=-.95*a,z=.25*wind);r.rot(prefix+'Forearm.R',x=-.35*a)
-   r.rot(prefix+'Torso',z=-.10*wind,x=-.045*a);r.rot(prefix+'UpperArm.L',x=-.12*a)
-  if r.kind=='rider':r.rot('HorseNeck',x=.06*a)
+   # The blades point up at rest. Cock the elbow, rotate the wrist through
+   # the target and follow through across the centre instead of waving up.
+   load=math.sin(math.pi*min(1,t/.51))**2
+   blow=math.exp(-((t-.59)/.18)**2)
+   heavy=name in ('common-militia','common-sapper','peasant','sig-persian-breaker')
+   r.rot(prefix+'Torso',x=.14*load-.22*blow,z=.48*load-.59*blow)
+   r.loc(prefix+'Torso',y=.044*load-.144*blow,z=-.05*blow)
+   r.rot(prefix+'UpperArm.R',x=-1.72*load-.72*blow,y=-.51*load,z=.19*load)
+   r.rot(prefix+'Forearm.R',x=-.68*load-.38*blow)
+   r.rot(prefix+'Hand.R',x=1.64*load+(3.12 if heavy else 2.72)*blow,y=.46*load-.34*blow)
+   r.rot(prefix+'UpperArm.L',x=-.21*a,z=.29*blow)
+  if r.kind=='rider':r.rot('HorseNeck',x=.13*a)
  def hit(t):
-  a=math.sin(math.pi*t)**2;r.rot('Root',x=.09*a);r.rot(prefix+'Torso',x=.15*a);r.rot(prefix+'Head',x=-.13*a)
+  a=math.sin(math.pi*t)**1.3
+  r.rot(prefix+'Torso',x=.43*a,y=-.28*a,z=-.19*a)
+  r.loc(prefix+'Torso',y=.088*a,z=-.09*a)
+  r.rot(prefix+'Head',x=.24*a,z=.32*a)
+  for side,d in [('L',-1),('R',1)]:r.rot(prefix+'UpperArm.'+side,x=.36*a,y=-d*.49*a)
+  if r.kind=='rider':r.rot('HorseNeck',x=.21*a)
+ def block(t):
+  a=min(1,t*4,(1-t)*4)
+  shield=name in ('common-militia','common-silver','sig-frank-knight','sig-frank-rider','sig-byzantine-guard','sig-ming-armor','sig-persian-breaker')
+  r.rot(prefix+'Torso',x=-.22*a,z=(.32 if shield else -.32)*a)
+  r.loc(prefix+'Torso',z=-.105*a)
+  r.rot(prefix+'Head',x=-.26*a)
+  r.rot(prefix+'UpperArm.L',x=-1.10*a,z=.44*a)
+  r.rot(prefix+'Forearm.L',x=-.43*a)
+  r.rot(prefix+'Hand.L',x=1.42*a,z=-.58*a)
+  r.loc(prefix+'UpperArm.L',x=.14*a)
+  r.rot(prefix+'UpperArm.R',x=(-.25 if shield else -1.1)*a,z=-.35*a)
+  r.rot(prefix+'Hand.R',x=(.40 if shield else 1.25)*a,y=(-.52 if shield else -1.34)*a)
+  if r.kind=='rider':r.rot('HorseNeck',x=-.17*a)
  def death(t):
   a=smooth(min(1,t/.82));r.rot('Root',x=-1.43*a,y=.22*a);r.loc('Root',z=.48*a)
   r.rot(prefix+'Head',x=.22*a);r.rot(prefix+'UpperArm.R',z=.28*a);r.rot(prefix+'UpperArm.L',z=-.32*a)
   if r.kind=='rider':r.rot('Root',y=1.48*a);r.loc('Root',z=.55*a);r.rot('HorseHead',x=.20*a)
  r.clip('Idle',2,True,idle,True)
- if r.kind!='ballista':r.clip('Walk',1.0 if r.kind!='liar' else 1.8,True,walk,True)
- r.clip('Attack',1.2,False,attack,True);r.clip('Hit',.5,False,hit,True);r.clip('Death',1.4,False,death,True)
+ r.clip('Walk',1.0 if r.kind!='liar' else 1.8,True,walk,True)
+ r.clip('Attack',1.2,False,attack,True);r.clip('Hit',.5,False,hit,True);r.clip('Block',.6,False,block,True);r.clip('Death',1.4,False,death,True)
 

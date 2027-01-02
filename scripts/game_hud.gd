@@ -936,11 +936,10 @@ func show_tab(id: String) -> void:
 		var portrait := TextureRect.new()
 		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		portrait.custom_minimum_size = Vector2(47 if is_build else 53, 0)
-		portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		portrait.texture = card_icon(proto, is_build)
-		if is_build: portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		var frame:=Control.new()
 		frame.custom_minimum_size.x=55
 		frame.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -985,6 +984,9 @@ func card_icon(proto: String, is_building: bool) -> Texture2D:
 		var side:int=info["size"]
 		var frame:Array=info.bounds[3]
 		var crop:=Rect2(frame[0],3*side+frame[1],frame[2]-frame[0],frame[3]-frame[1]).grow(3)
+		if info.has("frames"):
+			var region:Array=info.frames[3*int(info.columns)]
+			crop=Rect2(region[0],region[1],region[2],region[3]).grow(3)
 		var tile:=AtlasTexture.new()
 		tile.atlas=host._sprite(path)
 		tile.region=crop

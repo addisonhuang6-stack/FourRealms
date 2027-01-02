@@ -33,7 +33,9 @@ func breach() -> void:
 	var first := attacker(g,11,"raid_path")
 	var second := attacker(g,12,"return_path")
 	wall.hp = 1.0
-	check(g._acquire(first).get("id") == wall.id, "An intact perimeter still blocks a direct attack")
+	check(g._acquire(first).is_empty(), "A short club needs a step toward the wall")
+	g.advance_slice()
+	check(g._acquire(first).get("id")==wall.id and wall.hp==1.0,"An intact wall stops the file during wind-up")
 	g.advance_slice()
 	check(wall.hp == 0 and neighbor.hp < neighbor.max_hp, "The parallel files hit their respective wall sections")
 	var left: float = neighbor.hp
@@ -69,6 +71,7 @@ func diagonal() -> void:
 		var a: Dictionary = g.actors.back()
 		a[key] = g._line(21,21,17,17)
 		a.waypoint = 1
+		for step in range(3):g.advance_slice()
 		var target: Dictionary = g._acquire(a)
 		check(target.get("proto") in ["gate","wall"],"A diagonal seam gives %s a real siege target" % key)
 		for i in range(22): g.advance_slice()
@@ -125,13 +128,14 @@ func melee() -> void:
 	check(g._acquire(raider).get("id")==wall.id and g._acquire(guard).is_empty(),"An intact wall stops melee in both directions")
 	guard.tactical_target = raider.id
 	check(g._acquire(guard).is_empty(),"A focus order cannot bypass the wall")
-	g.advance_slice()
+	for step in range(4):g.advance_slice()
 	check(guard.hp==C.UNITS.spear.hp and raider.hp==C.UNITS["hell-reaver"].hp and wall.hp<wall.max_hp,"Only the blocking wall takes damage")
 	guard.proto="archer"
 	check(g._acquire(guard).get("id")==raider.id,"Archers still shoot over fortifications")
 	guard.proto="spear"
 	wall.hp=0
 	g._structure_down(wall)
+	for step in range(5):g.advance_slice()
 	check(g._acquire(raider).get("id")==guard.id and g._acquire(guard).get("id")==raider.id,"Melee resumes across an actual breach")
 	var h=fresh()
 	var house: Dictionary=h._add_structure(0,"house",14,11,180,"europe",0)
@@ -141,6 +145,8 @@ func melee() -> void:
 	boss.waypoint=1
 	check(h._acquire(boss).get("proto")=="wall","The boss cannot hit a building through an intact wall")
 	h._structure_at(15,11).hp=0
+	check(h._acquire(boss).is_empty(),"The boss must advance into the breach first")
+	for step in range(6):h.advance_slice()
 	check(h._acquire(boss).get("id")==house.id,"The exposed building becomes a target")
 
 func repairs() -> void:

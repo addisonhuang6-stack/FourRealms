@@ -14,13 +14,14 @@ COLORS = {
     "linen": "e0c99c", "skin": "ac7953", "hair": "4c3428",
     "wool": "248053", "cream": "bdb499", "oxide": "814637",
     "indigo": "574399", "lacquer": "4c4239", "leather": "573e2d",
-    "wood": "7a5334", "bronze": "e7aa43", "iron": "a4b3c8",
+    "wood": "7a5334", "bronze": "e7aa43", "iron": "bbcad8",
     "edge": "f2f4ee", "mail": "505757", "dark": "292a24",
-    "horse": "704a34", "rope": "c2a782", "team_cloth": "3362af","straw":"ecb84b","rust":"b44421","ocean":"168e95","bowwood":"f9b95a","scarlet":"dc3830",
+    "horse": "704a34", "rope": "c2a782", "team_cloth": "2957a1","straw":"ecb84b","rust":"b44421","ocean":"168e95","bowwood":"f9b95a","scarlet":"dc3830",
 }
 
 # silhouette, fabric, armour, role
 DESIGNS = {
+    "trade-cart": ("cap","ocean","soft","cart"),
     "peasant": ("straw", "linen", "soft", "hoe"),
     "common-militia": ("cap", "rust", "soft", "axe"),
     "common-spear": ("kettle", "team_cloth", "leather", "spear"),
@@ -445,6 +446,24 @@ def generate(name):
             for y in (-.46,.34):
                 model.rod((x,y,0),(.42,-.02,.82),.043,.046,"wood","Ballista",8)
         model.box((.42,-.01,.52),(.74,.13,.11),"wood","Ballista")
+    # Split hems, high pauldrons and reinforced rims read at RTS zoom.
+    if armour in ("plate","mail","scale","lamellar","lacquer"):
+        for sign,side in [(-1,"L"),(1,"R")]:
+            shoulder=rig.defs[model.prefix+"UpperArm."+side]-model.offset
+            model.profile(shoulder,[(-.09,.112,.135),(.01,.109,.12),(.095,.065,.075)],"iron" if armour in ("plate","mail") else "lacquer","UpperArm."+side,8)
+            model.profile(shoulder,[(-.095,.114,.138),(-.065,.112,.138)],"bronze","UpperArm."+side,8)
+        model.profile((0,0,.72),[(-.025,.19,.133),(.02,.19,.13)],"bronze","Hips",10)
+    if role=="cart":
+        for x,side in ((-.33,"L"),(.33,"R")):
+            model.rod((x,-.24,.93),(x,.96,.39),.035,.036,"wood","Root")
+            hub=Vector((x,.65,.29))
+            ring=[hub+Vector((0,.24*math.sin(i*math.pi/6),.26*math.cos(i*math.pi/6))) for i in range(12)]
+            for i,v in enumerate(ring):
+                model.rod(v,ring[(i+1)%12],.036,.036,"dark","Wheel."+side)
+                if not i%2:model.rod(hub,v,.023,.023,"bronze","Wheel."+side)
+        model.box((0,.66,.46),(.59,.73,.29),"wood","Root")
+        for x in [-.16,.13]:model.oval((x,.66,.71),(.16,.33,.24),"cream","Root")
+        for y in [.41,.89]:model.box((0,y,.72),(.61,.042,.38),"leather","Root")
     if name=="sig-frank-knight":
         model.profile((0,0,1.60),[(-.12,.126,.13),(.15,.13,.13),(.17,.128,.128)],"iron","Head")
         model.box((0,-.129,1.60),(.18,.026,.036),"dark","Head")

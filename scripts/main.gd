@@ -138,7 +138,7 @@ func _advance_match(seconds: float) -> void:
 			for hit in impacts:
 				var source:BattleSprite=bodies.get(hit.from)
 				var target:BattleSprite=bodies.get(hit.to)
-				if source and source.actor:source.strike(hit.strike_seq,hit.impact-hit.origin,hit.interval)
+				if source and source.actor and hit.has("strike_seq"):source.strike(hit.strike_seq,hit.impact-hit.origin,hit.interval)
 				if target:
 					var unit:Dictionary=entity(hit.to)
 					if unit.is_empty():continue
@@ -148,6 +148,10 @@ func _advance_match(seconds: float) -> void:
 						target.show_repair(game.repair_rate(unit) > 0, unit.get("paid_repair",false))
 					target.hit_time=.11
 					target.queue_redraw()
+		for cue in game.windups:
+			var fighter:BattleSprite=bodies.get(cue.id)
+			if fighter and fighter.visible:
+				fighter.prepare(cue.aim-Battlefield.unproject(fighter.ground_target),cue.time)
 		if not impacts.is_empty():
 			if impacts.any(func(hit):return hit.get("owner",-1)==0):
 				var totals:=preload("res://scripts/strike_readout.gd").new()
@@ -365,8 +369,6 @@ func _structure_key(proto: String, style: String, tier := 2, facing := -1) -> St
 	return style + "-" + proto
 
 func _unit_key(proto: String) -> String:
-	if proto=="trade-cart": proto="peasant"
-	proto = Catalog.ELITE_ART.get(proto, proto)
 	return str(NAVY_FILE.get(proto, COMMON_FILE.get(proto, proto))).replace("/", "-")
 
 func _shown_through_fog(item: Dictionary, actor: bool) -> bool:
@@ -599,38 +601,29 @@ func _refresh_selection() -> void:
 	if hud != null: hud.refresh()
 
 func show_strike(hit: Dictionary) -> void:
-	var source: BattleSprite = bodies.get(int(hit["from"]))
-	var target: BattleSprite = bodies.get(int(hit["to"]))
-	if hit.has("impact"):
-		var cell:Vector2=hit.impact
-		if not game.sees(int(cell.x),int(cell.y)):return
-		var end:=_visual_pos(cell.x,cell.y)-Vector2(0,13)
-		if not get_viewport_rect().grow(230).has_point(world_to_screen(end)):return
-		var origin:Vector2=hit.get("origin",cell)
-		var start:=_visual_pos(origin.x,origin.y)-Vector2(0,21)
-		if source!=null:
-			if not source.visible:return
-			start=source.position-Vector2(0,source.lift+(17 if source.actor else 21))
-		if hit.weapon=="tower" or hit.weapon in ["archer","warden","sig-ming-crossbow","sig-persian-ballista"]:
-			if hit.weapon=="tower":
-				start.y-=90
-				start.x+=13 if end.x>start.x else -13
-			var arrow:=preload("res://scripts/arrow_flight.gd").new()
-			world.add_child(arrow)
-			arrow.launch(self,start,end)
-			return
-		if target==null or source==null:return
-	if source == null or target == null or not target.visible: return
-	if not get_viewport_rect().grow(100).has_point(world_to_screen(target.position)): return
-	var line := Line2D.new()
-	line.points = PackedVector2Array([source.position - Vector2(0, 13 + source.lift), target.position - Vector2(0, 13 + target.lift)])
-	line.width = 1.5
-	line.default_color = Color("7bd8b4") if hit.get("volley", false) else Color("ebcc85")
-	line.z_index = 1
-	world.add_child(line)
-	var fade := line.create_tween()
-	fade.tween_property(line, "modulate:a", 0.0, .16)
-	fade.tween_callback(line.queue_free)
+	if not hit.has("impact"):return
+	var cell:Vector2=hit.impact
+	if not game.sees(int(cell.x),int(cell.y)):return
+	var end:=_visual_pos(cell.x,cell.y)-Vector2(0,13)
+	if not get_viewport_rect().grow(230).has_point(world_to_screen(end)):return
+	var origin:Vector2=hit.origin
+	var source:BattleSprite=bodies.get(hit.from)
+	var target:BattleSprite=bodies.get(hit.to)
+	if target and target.visible and target.actor:
+		target.react(origin-cell,hit.get("blocked",false))
+	# The blade, lance or horn is already part of the animated silhouette.
+	if hit.weapon!="tower" and MatchSim.Space.melee(hit.weapon):return
+	if source and not source.visible:return
+	var start:=_visual_pos(origin.x,origin.y)-Vector2(0,21)
+	if source:start=source.position-Vector2(0,source.lift+(17 if source.actor else 21))
+	if hit.get("volley",false):
+		start=end+Vector2(-55,-106)
+	elif hit.weapon=="tower":
+		start.y-=90
+		start.x+=13 if end.x>start.x else -13
+	var missile:=preload("res://scripts/arrow_flight.gd").new()
+	world.add_child(missile)
+	missile.launch(self,start,end,hit.weapon)
 
 func _unit_ids(navy: bool) -> Array[String]:
 	var kingdom = str(game.kingdoms[view_seat])

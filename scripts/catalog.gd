@@ -33,10 +33,6 @@ const DEBUTS := {
 	15: "hell-pyre", 18: "hell-harrier", 21: "hell-crusher", 24: "hell-reaver",
 	25: "hell-tidelord",
 }
-const ELITE_ART := {
-	"hell-pyre": "hell-liar", "hell-harrier": "hell-bird",
-	"hell-crusher": "hell-ram", "hell-reaver": "hell-knight",
-}
 const ELITE_TINT := {
 	"hell-pyre": Color("ff9463"), "hell-harrier": Color("86e8ff"),
 	"hell-crusher": Color("ffd483"), "hell-reaver": Color("dc9dff"),

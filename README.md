@@ -54,7 +54,9 @@ These values include Masonry from tier 2 onward. Ming and War Council bonuses ap
 
 ## Combat rhythm and court interface
 
-Combat and movement resolve in tenths of a game second. The wave timer, construction, burn effects, healing and income keep their original clocks. An attacker ready to fire can strike on the next 0.1-second sample. Each hit retains its own cooldown, including when several units hit one enemy. A save preserves the fraction of a second left.
+Combat and movement resolve in tenths of a game second. The wave timer, construction, burn effects, healing and income keep their original clocks. Each weapon takes 0.1 to 0.3 seconds to wind up. This time is part of its normal cycle. A soldier checks reach again on contact. Retreating behind a wall or stepping out of range spoils a swing. Hits on a shared target resolve independently. Ranged damage resolves at release and the projectile shows its path. Saves retain pending strikes.
+
+Ground troops occupy circles measured in tiles. A militia soldier has a radius of 0.21, an Iron Ram 0.41 and a Tidelord 0.49. Flyers and ships use separate collision layers. A melee hit requires the two body radii plus the weapon's reach. Against a structure, measure to its nearest exposed face. A shield blocks 45% of every fourth eligible frontal blow. Other ground fighters brace against 22% of every sixth. Rear attacks bypass the guard. Workers and carts cannot fight.
 
 | Unit | Seconds between attacks |
 |---|---:|
@@ -217,12 +219,17 @@ python3 tools/architecture/install_ramparts.py ../ramparts
 
 The atlas and building cards load the same textures as the battlefield. Legacy siege roads are painted in batches by the terrain renderer so diagonal paths and bridges connect over height changes. The standalone road pieces are included for art reuse.
 
-To rebuild the 20 human sheets, use the commands below. The optional second argument to the Blender script is a directory containing the original Hell and navy GLBs. The distributed PNGs already include those units.
+The 38 mobile sheets cover 20 human units, a cart, ten Hell creatures and seven ships. Each has eight directions and 35 frames per direction across idle, walking, attacking, blocking, injury and death. The cart and worker keep civilian behavior. Rendering uses a larger frame for long weapons and heavy creatures. Transparent padding and mipmaps keep the silhouette stable at different zoom levels. Godot only needs the PNGs at runtime.
+
+To regenerate them with Blender 5, Godot and Python with Pillow, use fresh output folders. The thirteen original Hell and navy models live in the ignored Godot tool directory. The renderer skips completed files when you reuse an output folder.
 
 ```sh
-blender --background --factory-startup --python tools/miniatures/render.py -- ../troops
-python3 tools/miniatures/install.py ../troops
+blender --background --factory-startup --python-exit-code 1 --python tools/miniatures/render.py -- "$PWD/../troop-frames" "$PWD/tools/miniatures/sources"
+godot --headless --path . --script "$PWD/tools/miniatures/pack.gd" -- "$PWD/../troop-frames" "$PWD/../troop-atlases"
+python3 tools/miniatures/install.py ../troop-atlases
 ```
+
+Run `godot --headless --path . --script tests/contact_test.gd` for ten mixed skirmishes, interrupted attacks, guards, wall contact, crowd separation and all 38 animation sets.
 
 Check wall breaches, threat estimates and worker-free repairs with `godot --headless --path . --script tests/breach_test.gd`. Run the combat timing and sprite checks with `godot --headless --path . --script tests/tempo_test.gd`. Run the focused gameplay and interface checks with `godot --headless --path . --script tests/diamond_test.gd` after importing the project.
 

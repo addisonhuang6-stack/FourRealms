@@ -241,7 +241,7 @@ func run() -> void:
 	main.hud.refresh()
 	expect(not main.hud.command_row.visible, "No commands before wave 21")
 	main.game._spawns()
-	for variant in main.Catalog.ELITE_ART:
+	for variant in main.Catalog.ELITE_TINT:
 		main.game._spawn_hell(variant, 1, 1)
 	main._sync()
 	main.hud.refresh()
@@ -251,9 +251,9 @@ func run() -> void:
 	main.hud.command_row.get_child(1).pressed.emit()
 	expect(main.game.army_target == 2 and main.hud.command_row.get_child(1).disabled, "Command button sets and marks the target")
 	for invader in main.game.actors:
-		if main.Catalog.ELITE_ART.has(invader.proto):
+		if main.Catalog.ELITE_TINT.has(invader.proto):
 			var body = main.bodies[invader.id]
-			expect(body.sprite.texture != null and body.sprite.self_modulate != Color.WHITE and body.art.clips.has("walk"), "Distinct animated variant " + invader.proto)
+			expect(body.sprite.texture != null and main._unit_key(invader.proto)==invader.proto and body.art.clips.has("block"), "Distinct animated variant " + invader.proto)
 	# Allow nested containers and wrapped labels to complete Godot's deferred layout.
 	for frame in range(4): await process_frame
 	var dispatch_rect: Rect2 = main.hud.dispatch.get_global_rect()

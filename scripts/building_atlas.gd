@@ -1,5 +1,6 @@
 extends PanelContainer
 ## Compare the exact battlefield textures, including buildings from siege saves.
+const Space = preload("res://scripts/unit_space.gd")
 const GROUPS := {
 	"Fortifications": ["keep", "wall", "corner", "gate", "tower"],
 	"Military": ["barracks", "range", "stable", "smith", "siege"],
@@ -210,7 +211,7 @@ func show_roster()->void:
 		var portrait:=TextureRect.new()
 		portrait.custom_minimum_size.x=86
 		portrait.texture=hud.card_icon(proto,false)
-		portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 		portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		row.add_child(portrait)
@@ -226,4 +227,5 @@ func show_roster()->void:
 		var data:="Gathers and builds" if proto=="peasant" else "%d HP  ·  %d ATK  ·  %.1fs"%[unit.hp,unit.damage,unit.period]
 		info.add_child(hud.label(data,12,hud.INK))
 		if proto!="peasant":
-			frame.tooltip_text="%s reach · attacks every %.1f seconds before upgrades"%[unit.reach,unit.period]
+			var reach:="%.2f tiles past the body"%float(Space.EXTENSION.get(proto,.17)) if Space.melee(proto) else "%s tiles"%unit.reach
+			frame.tooltip_text="%s · attacks every %.1f seconds before upgrades"%[reach,unit.period]

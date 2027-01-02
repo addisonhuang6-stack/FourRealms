@@ -1,11 +1,12 @@
 extends Node2D
 
+const Space = preload("res://scripts/unit_space.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 # Projected boot-to-helmet height in the common orthographic render.
 # The militia idle frame spans 52 pixels at 3.815 render units per 112 pixels.
 const INFANTRY_HEIGHT := 52.0 * 3.815 / 112.0
 const TEAMS := [Color("80c6ff"), Color("e39481"), Color("e9b66f"), Color("b3c484")]
-const CLIP_TIME := {"idle": 1.1, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
+const CLIP_TIME := {"hit": .29, "block": .36, "idle": 1.55, "walk": .72, "attack": .48, "death": .8, "rest": 1.0, "work": 0.92}
 
 var facing := -1
 var rampart_tier := -1
@@ -26,6 +27,9 @@ var elapsed := 0.0
 var last_attack := 0
 var swing_time:=.48
 var hit_time := 0.0
+var queued_reaction := ""
+var reaction_aim := Vector2.ZERO
+var impact_hold := 0.0
 var hp := 1.0
 var selected := false
 var dying := false
@@ -81,12 +85,13 @@ func setup(item: Dictionary, texture: Texture2D, metadata: Dictionary) -> void:
 	sprite.self_modulate = Catalog.ELITE_TINT.get(proto, Color.WHITE)
 	sprite.region_enabled = true
 	play("idle")
+	elapsed=fmod(float(item.get("id",0))*.417,1.55)
 	var side := float(art["size"])
 	var bounds: Array = art["bounds"][direction]
-	sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+	sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if Catalog.has_tag(proto, "navy"):
 		sprite.scale = Vector2.ONE * 8.5 * float(art["scale"]) / side
-	elif seat >= 0 and Catalog.has_tag(proto, "infantry"):
+	elif seat >= 0 and (Catalog.has_tag(proto, "infantry") or proto=="trade-cart"):
 		# Weapons and back banners extend outside this shared body scale.
 		sprite.scale = Vector2.ONE * (_figure_height() / INFANTRY_HEIGHT) * float(art["scale"]) / side
 	else:
@@ -172,13 +177,39 @@ func _place_sprite() -> void:
 	if actor and full_scale != Vector2.ZERO:
 		sprite.scale = full_scale * Vector2(1.0, crouch)
 
+func prepare(aim:Vector2, duration:float) -> void:
+	if not actor or dying:return
+	face_map(aim)
+	swing_time=duration*2.0
+	clip="attack"
+	elapsed=0
+	_update_frame()
+
+func react(aim:Vector2, guarded:bool) -> void:
+	if not actor or dying:return
+	var action:="block" if guarded else "hit"
+	if not art.clips.has(action):return
+	# Simultaneous blows must show the weapon making contact before recoil.
+	if clip=="attack" and (elapsed<swing_time*.5 or impact_hold>0):
+		if queued_reaction!="block":
+			queued_reaction=action
+			reaction_aim=aim
+		return
+	if clip=="block" and not guarded:return
+	if guarded:face_map(aim)
+	if guarded or clip!="hit" or elapsed>.16:
+		clip=action
+		elapsed=0
+		_update_frame()
+
 func strike(sequence:int,aim:Vector2,interval:float)->void:
 	if not actor or sequence<=last_attack:return
 	last_attack=sequence
 	face_map(aim)
-	swing_time=clampf(interval * .62, .22, 1.15)
+	swing_time=clampf(interval * .65, .32, .72)
 	clip="attack"
-	elapsed=0.0
+	elapsed=swing_time*.5
+	impact_hold=.09
 	_update_frame()
 
 func play(next: String) -> void:
@@ -196,8 +227,8 @@ func sample_motion(progress: float) -> void:
 		if progress < point.z:
 			position = from.lerp(to, (progress - start_time) / (point.z - start_time))
 			var along := preload("res://scripts/battlefield_2d.gd").unproject(to - from)
-			direction = posmod(roundi(atan2(along.x, -along.y) / (PI / 4.0)) + 1, 8)
-			walking = true
+			walking = along.length_squared()>.000025
+			if walking and clip not in ["attack","block","hit"]: face_map(along.normalized())
 			return
 		from = to
 		start_time = point.z
@@ -211,8 +242,14 @@ func advance(delta: float) -> void:
 		return
 	if hit_time > 0.0 or sprite.modulate != Color.WHITE:
 		hit_time = maxf(0.0, hit_time - delta)
-		sprite.modulate = Color(1.3, .78, .69) if hit_time > 0.0 else Color.WHITE
-	if actor and (clip != "attack" or elapsed >= swing_time):
+		sprite.modulate = (Color(1.12,1.13,1.19) if clip=="block" else Color(1.2,.84,.76)) if hit_time > 0.0 else Color.WHITE
+	impact_hold=maxf(0.0,impact_hold-delta)
+	if actor and not queued_reaction.is_empty() and impact_hold<=0 and (clip!="attack" or elapsed>=swing_time*.5):
+		var guarded:=queued_reaction=="block"
+		queued_reaction=""
+		react(reaction_aim,guarded)
+	var busy:bool=(clip=="attack" and elapsed<swing_time) or (clip in ["hit","block"] and elapsed<CLIP_TIME[clip])
+	if actor and not busy:
 		if farming and not walking and art.has("clips") and art["clips"].has("work"):
 			play("work")
 		else:
@@ -231,12 +268,21 @@ func _update_frame() -> void:
 	var frames := int(section[1])
 	var duration:=swing_time if clip=="attack" else float(CLIP_TIME[clip])
 	var step := int(elapsed / duration * frames)
-	var frame := mini(step, frames - 1) if clip in ["attack", "death"] else step % frames
+	var frame := mini(step, frames - 1) if clip in ["attack", "death", "hit", "block"] else step % frames
 	var sheet_cell := Vector2i(int(section[0]) + frame, direction)
 	if sheet_cell == displayed_frame: return
 	displayed_frame = sheet_cell
 	var side := float(art["size"])
-	sprite.region_rect = Rect2(Vector2(sheet_cell) * side, Vector2.ONE * side)
+	if art.has("frames"):
+		# Packed frames retain their original registration relative to the
+		# ground. The two extra pixels allow smooth, transparent silhouettes.
+		var f:Array=art.frames[direction*int(art.columns)+sheet_cell.x]
+		sprite.centered=false
+		sprite.region_filter_clip_enabled=true
+		sprite.offset=Vector2(f[4],f[5])-Vector2.ONE*(side*.5+2.0)
+		sprite.region_rect=Rect2(f[0]-2,f[1]-2,f[2]+4,f[3]+4)
+	else:
+		sprite.region_rect = Rect2(Vector2(sheet_cell) * side, Vector2.ONE * side)
 
 func pick_rect() -> Rect2:
 	if not actor:
@@ -252,13 +298,13 @@ func pick_rect() -> Rect2:
 
 func _figure_height() -> float:
 	if proto == "hell-tidelord":
-		return 48.0
+		return 56.0
 	if proto == "hell-crusher":
-		return 46.0
+		return 49.0
 	if Catalog.has_tag(proto, "beast"):
 		return 42.0
-	if proto == "hell-reaver":
-		return 38.0
+	if proto in ["hell-reaver","sig-frank-rider"]:
+		return 41.0
 	if Catalog.has_tag(proto, "cavalry"):
 		return 36.0
 	if proto == "hell-pyre":
@@ -269,53 +315,21 @@ func _figure_height() -> float:
 		return 28.0
 	return 30.0
 
-func _draw_mark() -> void:
-	if proto not in ["hell-pyre", "hell-harrier", "hell-crusher", "hell-reaver"]:
-		return
-	var top := pick_rect().position.y - global_position.y
-	match proto:
-		"hell-pyre":
-			draw_colored_polygon(PackedVector2Array([Vector2(-5, top + 2), Vector2(0, top - 14), Vector2(5, top + 2)]), Color("ff6a24"))
-			draw_colored_polygon(PackedVector2Array([Vector2(-2.4, top + 1), Vector2(0, top - 9), Vector2(2.4, top + 1)]), Color("ffe08a"))
-		"hell-harrier":
-			draw_polyline(PackedVector2Array([Vector2(-18, top + 12), Vector2(-8, top + 2), Vector2(0, top + 8)]), Color("e8fbff"), 2.2)
-			draw_polyline(PackedVector2Array([Vector2(18, top + 12), Vector2(8, top + 2), Vector2(0, top + 8)]), Color("e8fbff"), 2.2)
-		"hell-crusher":
-			for x in [-10, 0, 10]:
-				draw_colored_polygon(PackedVector2Array([Vector2(x - 3, -2), Vector2(x, -12), Vector2(x + 3, -2)]), Color("f0e2b8"))
-		"hell-reaver":
-			draw_colored_polygon(PackedVector2Array([Vector2(-3, top + 16), Vector2(4, top + 8), Vector2(1, top + 28), Vector2(-7, top + 24)]), Color("6d3c86"))
-			draw_polyline(PackedVector2Array([Vector2(4, top + 8), Vector2(1, top + 28), Vector2(-7, top + 24)]), Color("f4e7ff"), 1.2)
-
-func _draw_cart(tint: Color) -> void:
-	draw_set_transform(Vector2(11,-lift))
-	draw_line(Vector2(-13,-5),Vector2(4,-3),Color("623f24"),2)
-	draw_colored_polygon(PackedVector2Array([Vector2(-8,-10),Vector2(8,-7),Vector2(8,-1),Vector2(-8,-4)]),Color("8c572d"))
-	draw_colored_polygon(PackedVector2Array([Vector2(-8,-10),Vector2(-3,-15),Vector2(12,-12),Vector2(8,-7)]),Color("efd6a2"))
-	draw_colored_polygon(PackedVector2Array([Vector2(8,-7),Vector2(12,-12),Vector2(12,-5),Vector2(8,-1)]),Color("563921"))
-	draw_polyline(PackedVector2Array([Vector2(5,-13),Vector2(0,-8),Vector2(0,-3)]),tint,3)
-	for x in [-5,6]:
-		var hub:=Vector2(x,-1+x*.16)
-		draw_circle(hub,3.6,Color("37281d"))
-		draw_circle(hub,1.9,Color("d5985d"))
-	draw_set_transform(Vector2.ZERO)
-
 func _draw() -> void:
 	var tint: Color = TEAMS[seat] if seat >= 0 else Color("e87565")
 	if dying: return
 	if actor:
-		var half := Vector2(9.0,4.5) if seat>=0 else Vector2(10.0,5.0)
+		var half := Vector2(1.0,.5) * Space.radius(proto)*48.08
 		draw_set_transform(Vector2(3, 1 - lift), 0.0, Vector2(1, half.y / half.x))
-		draw_circle(Vector2.ZERO, half.x, Color(.09, .12, .08, .18))
+		draw_circle(Vector2.ZERO, half.x, Color(.09, .12, .08, .14),true,-1.0,true)
 		draw_set_transform(Vector2(0, -lift), 0.0, Vector2(1, half.y / half.x))
-		draw_circle(Vector2.ZERO, half.x, Color(0.06, 0.07, 0.05, .42))
+		draw_circle(Vector2.ZERO, half.x, Color(0.06, 0.07, 0.05, .30),true,-1.0,true)
 		if selected:
-			draw_arc(Vector2.ZERO, half.x + 3, 0, TAU, 24, tint.lightened(.35), 2.5)
+			draw_arc(Vector2.ZERO, half.x + 3, 0, TAU, 36, tint.lightened(.35), 2.1,true)
 		else:
-			draw_arc(Vector2.ZERO, half.x - 1, .2, PI - .2, 12, tint, 2.2)
+			draw_arc(Vector2.ZERO, half.x - 1, .2, PI - .2, 20, tint, 1.75,true)
 		draw_set_transform(Vector2.ZERO)
-		if proto=="trade-cart": _draw_cart(tint)
-		_draw_mark()
+
 
 	else:
 		var field := preload("res://scripts/battlefield_2d.gd")

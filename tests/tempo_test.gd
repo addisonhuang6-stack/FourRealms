@@ -25,7 +25,7 @@ func _initialize()->void:
 		g.actors.clear()
 		var hostile:bool="hell" in spec.tags
 		g._spawn_actor(-1 if hostile else 0,proto,25.5,26.5,0)
-		g._spawn_actor(0 if hostile else -1,"militia" if hostile else "hell-ram",26.1,26.5,0)
+		g._spawn_actor(0 if hostile else -1,"militia" if hostile else "hell-ram",25.98 if proto=="hell-ember" else 26.1,26.5,0)
 		var shooter:Dictionary=g.actors.front()
 		var dummy:Dictionary=g.actors.back()
 		dummy.cooldown=99
@@ -33,15 +33,19 @@ func _initialize()->void:
 		shooter.hp=5000.0
 		var period:=roundi(spec.period*C.COMBAT_HZ)
 		var launches:=[]
-		for t in range(2*period+1):
+		var prep:=Sim.Space.windup(proto)
+		for t in range(2*period+prep+1):
 			g.combat_events.clear()
 			g._combat(.1,false)
 			for hit in g.combat_events:
 				if hit.from==shooter.id:launches.append(t)
-		check(period>=5 and period<=31 and launches==[0,period,period*2],proto+" exact intervals "+str(launches))
+		check(period>=5 and period<=31 and launches==[prep,period+prep,period*2+prep],proto+" exact intervals "+str(launches))
 	g=fresh()
+	# Five occupied firing positions around one target, in actual weapon reach.
+	var posts:=[Vector2(20.8,21.5),Vector2(21.5,20.6),Vector2(19,21),Vector2(19,22),Vector2(21.5,22.24)]
 	for p in ["militia","spear","archer","sig-ming-crossbow","sig-sengoku-samurai"]:
-		g._spawn_actor(0,p,20.5,21.5,0)
+		var pos:Vector2=posts.pop_front()
+		g._spawn_actor(0,p,pos.x,pos.y,0)
 		g.actors.back().deployed=true
 	g._spawn_actor(-1,"hell-ram",21.5,21.5,0)
 	g.actors.back().hp=10000.0
@@ -69,7 +73,7 @@ func _initialize()->void:
 			check(is_equal_approx(live.actors[2].cooldown,current),"Save at a fractional cooldown")
 	for proto in ["militia","spear","archer","sig-ming-crossbow","sig-sengoku-samurai"]:
 		var interval:=roundi(C.UNITS[proto].period*10)
-		var expected:=range(1,102,interval)
+		var expected:=range(1+Sim.Space.windup(proto),102,interval)
 		check(calendar.get(proto,[])==expected,"Live launch times for "+proto+" "+str(calendar.get(proto,[])))
 	print("REALTIME ",calendar)
 	check(live.tick==10 and live.next_wave_tick==30,"Economy and wave clock remain in seconds")
@@ -93,10 +97,13 @@ func check_focus_queue() -> void:
 	g.update_fog()
 	check(g.order(0,"tactical",{"ids":[unit.id],"mode":"focus","cell":Vector2i(21,20),"target":target.id}) == "", "Focus issued")
 	check(g.order(0,"tactical",{"ids":[unit.id],"mode":"move","cell":Vector2i(18,20),"append":true}) == "", "Move queued after focus")
-	g.advance_slice()
+	for i in range(8):
+		g.advance_slice()
+		if target.hp<=0:break
 	check(target.hp <= 0 and unit.cooldown > 0, "First swing defeats the target")
+	var contact_x:float=unit.x
 	g.advance_slice()
-	check(unit.x < 20.5 and not unit.has("priority") and unit.cooldown > 0, "Next waypoint resumes during recovery, before the next whole second")
+	check(unit.x < contact_x and not unit.has("priority") and unit.cooldown > 0, "Next waypoint resumes during recovery, before the next whole second")
 
 
 func ui_test()->void:
@@ -109,7 +116,7 @@ func ui_test()->void:
 	g.human.fill(true)
 	g.actors.clear()
 	g._spawn_actor(0,"militia",19.5,12.5,0)
-	g._spawn_actor(-1,"hell-ember",20.5,12.5,0)
+	g._spawn_actor(-1,"hell-ember",20.0,12.5,0)
 	var soldier:Dictionary=g.actors.front()
 	var enemy:Dictionary=g.actors.back()
 	soldier.deployed=true
@@ -126,6 +133,8 @@ func ui_test()->void:
 	check(absf(own - foe) < 2.0 and own > 24.0 and own < 36.0, "A soldier and an ember stand the same height, %.1f vs %.1f" % [own, foe])
 	check("0.6s" in m.hud.selection_label.text and "1.1s" in m.hud.cards[0].description.text,"Attack times visible")
 	m._advance_match(.1)
+	check(enemy.hp==36 and m.bodies[soldier.id].clip=="attack","Wind-up is visible before impact")
+	for n in range(Sim.Space.windup("militia")):m._advance_match(.1)
 	var hp:float=enemy.hp
 	check(hp<36 and m.bodies[soldier.id].clip=="attack","Attack and hit before first economy tick")
 	check("Next 0.6s" in m.hud.selection_label.text, "Live recovery after first swing")
@@ -135,7 +144,7 @@ func ui_test()->void:
 	check(hp==enemy.hp,"Attack cannot occur early")
 	m._advance_match(.1)
 	check(m.bodies[soldier.id].last_attack==2 and enemy.hp<hp,"Animation and damage track second swing")
-	for n in range(10 - gap - 1):m._advance_match(.1)
+	for n in range(10 - gap - 1 - Sim.Space.windup("militia")):m._advance_match(.1)
 	check(g.tick==1,"The economy clock still turns on the whole second")
 	g._spawn_actor(0,"spear",18.5,12.5,0)
 	var pike: Dictionary = g.actors.back()
